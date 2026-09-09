@@ -1,0 +1,8 @@
+# Local extraction and original reference packages may contain credentials.
+/.analysis/
+/*.zip
+/*.docx
+# Personal credentials, including the old combined local config.
+**/.env.local
+**/.env.*.local
+**/secrets/*.env
