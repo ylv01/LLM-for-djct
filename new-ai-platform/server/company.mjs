@@ -231,28 +231,50 @@ export async function companyExtras(asset, cutoff) {
 export async function companyNews(cutoff, keyword = '') {
   const d = new Date(cutoff + 'T00:00:00Z');
   d.setUTCDate(d.getUTCDate() - 3);
+  const startDate = d.toISOString().slice(0, 10);
   const r = await companyGet('/djData/news/getNewsByStockOrPlateKeyWord', {
-    startDate: d.toISOString().slice(0, 10),
+    startDate,
     endDate: cutoff,
     stockKeyWord: keyword,
     pageNum: 1,
     pageSize: 40,
   });
+  return {
+    items: normalizeNews(r.data, startDate, cutoff),
+    endpoint: r.endpoint,
+    scope: '最多读取第一页40条，按内容去重；不表示完整资讯覆盖。',
+  };
+}
+
+export function normalizeNews(records, startDate, cutoff) {
   const sourceNames = { 1: '同花顺财经', 2: '财联社资讯', 3: '东方财富新闻' };
   const seen = new Set(),
     items = [];
-  for (const n of Array.isArray(r.data) ? r.data : []) {
+  for (const n of Array.isArray(records) ? records : []) {
     const content = String(n.content || '')
       .replace(/<[^>]*>/g, ' ')
       .trim();
     const key = content.replace(/\s/g, '');
     if (!key || seen.has(key)) continue;
-    seen.add(key);
     const dt = dateKey(n.ctime);
-    if (!dt || dt > cutoff) continue;
+    if (!dt || dt < startDate || dt > cutoff) continue;
+    seen.add(key);
+    const timestamp = /^\d{13}$/.test(String(n.ctime).trim())
+      ? Number(n.ctime)
+      : n.ctime;
     items.push({
       content,
-      time: n.ctime,
+      time:
+        new Intl.DateTimeFormat('sv-SE', {
+          timeZone: 'Asia/Shanghai',
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+          hourCycle: 'h23',
+        }).format(new Date(timestamp)) + ' +08:00',
       date: dt,
       source: sourceNames[String(n.source)] || String(n.source || '来源未注明'),
       stock: n.stock || '',
@@ -260,9 +282,5 @@ export async function companyNews(cutoff, keyword = '') {
       code: n.stockCode || '',
     });
   }
-  return {
-    items,
-    endpoint: r.endpoint,
-    scope: '最多读取第一页40条，按内容去重；不表示完整资讯覆盖。',
-  };
+  return items;
 }

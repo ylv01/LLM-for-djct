@@ -99,7 +99,12 @@ export function dateKey(value) {
   if (value === null || value === undefined || value === '') return null;
   if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value))
     return value;
-  const d = new Date(typeof value === 'number' ? value : String(value));
+  // Company news uses Unix milliseconds encoded as a JSON string.
+  const input =
+    typeof value === 'string' && /^\d{13}$/.test(value.trim())
+      ? Number(value)
+      : value;
+  const d = new Date(typeof input === 'number' ? input : String(input));
   if (!Number.isFinite(d.getTime())) return null;
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Shanghai',

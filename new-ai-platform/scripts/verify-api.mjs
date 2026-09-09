@@ -112,11 +112,14 @@ await check('价差接口返回实际序列', async () => {
     groups: groups.map(([name, v]) => ({ name, count: v.length })),
   };
 });
-await check('资讯空结果明确返回而不生成真实新闻', async () => {
+await check('真实资讯时间戳解析及查询区间过滤', async () => {
   const r = await call('/api/news?source=company&date=2026-07-23');
   assert.equal(r.status, 200);
   assert.ok(Array.isArray(r.data.items));
-  assert.ok(r.data.items.every((n) => n.date <= '2026-07-23'));
+  assert.ok(r.data.items.length > 0);
+  assert.ok(
+    r.data.items.every((n) => n.date >= '2026-07-20' && n.date <= '2026-07-23'),
+  );
   return { records: r.data.items.length, scope: r.data.scope };
 });
 await check('情景试算与数值边界', async () => {
