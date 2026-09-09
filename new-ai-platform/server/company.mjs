@@ -138,12 +138,12 @@ export function seriesSpec(asset, cutoff) {
       throw Error('未支持的市场');
   }
 }
-export async function loadCompany(cutoff) {
+export async function loadCompany(cutoff, watchlist = WATCHLIST) {
   const assets = [],
     errors = [];
-  for (let i = 0; i < WATCHLIST.length; i += 3) {
+  for (let i = 0; i < watchlist.length; i += 3) {
     await Promise.all(
-      WATCHLIST.slice(i, i + 3).map(async (asset) => {
+      watchlist.slice(i, i + 3).map(async (asset) => {
         const [path, params] = seriesSpec(asset, cutoff);
         try {
           const r = await companyGet(path, params);

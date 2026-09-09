@@ -4,7 +4,6 @@ import {
   MARKETS,
   DEFAULT_DATE,
   WATCHLIST,
-  generateDemo,
   analyze,
   historicalSignals,
   scenario,
@@ -15,14 +14,8 @@ import {
   evidenceStatements,
   composeEvidence,
 } from '../lib/market-engine.mjs';
-import {
-  loadCompany,
-  companyExtras,
-  companyNews,
-  clearCompanyCache,
-} from './company.mjs';
-import { loadAkshare } from './akshare.mjs';
-import { AKSHARE_WATCHLIST } from '../lib/akshare-data.mjs';
+import { companyExtras, companyNews, clearCompanyCache } from './company.mjs';
+import { loadMarket } from './market-data.mjs';
 
 const PORT = 8788;
 const snapshots = new Map();
@@ -30,7 +23,7 @@ const snapshotLoads = new Map();
 const now = () => new Date().toISOString();
 let monitor = {
   enabled: false,
-  source: 'akshare',
+  source: 'unified',
   date: DEFAULT_DATE,
   threshold: 1.5,
   followLatest: false,
@@ -46,15 +39,17 @@ try {
   const stored = JSON.parse(await readFile('.cache/monitor.json', 'utf8'));
   monitor = {
     ...monitor,
-    records: Array.isArray(stored.records) ? stored.records.slice(0, 200) : [],
+    records: Array.isArray(stored.records)
+      ? stored.records.filter((r) => r.source === 'unified').slice(0, 200)
+      : [],
   };
 } catch {}
 const saveMonitor = () =>
   writeFile('.cache/monitor.json', JSON.stringify(monitor, null, 2));
 function options(p) {
-  const source = p.source || 'akshare';
-  if (!['company', 'demo', 'akshare'].includes(source))
-    throw Error('无效的数据模式');
+  if (p.source && p.source !== 'unified')
+    throw Error('数据入口已统一，请移除source参数');
+  const source = 'unified';
   const date = validateDate(p.date || DEFAULT_DATE);
   const threshold = Number(p.threshold ?? 1.5);
   if (!Number.isFinite(threshold) || threshold < 1 || threshold > 5)
@@ -66,19 +61,12 @@ async function snapshot(p) {
     key = o.source + o.date;
   if (p.refresh === '1') {
     snapshots.delete(key);
-    if (o.source === 'company') clearCompanyCache();
+    clearCompanyCache();
   }
   let data = snapshots.get(key);
   if (!data || Date.now() - data.created > 300000) {
     if (!snapshotLoads.has(key))
-      snapshotLoads.set(
-        key,
-        o.source === 'demo'
-          ? Promise.resolve({ assets: generateDemo(o.date), errors: [] })
-          : o.source === 'akshare'
-            ? loadAkshare(o.date, p.refresh === '1')
-            : loadCompany(o.date),
-      );
+      snapshotLoads.set(key, loadMarket(o.date, p.refresh === '1'));
     let result;
     try {
       result = await snapshotLoads.get(key);
@@ -104,7 +92,7 @@ async function snapshot(p) {
     assets: rows,
     errors: data.errors,
     fetchedAt: new Date(data.created).toISOString(),
-    scope: `预设观察池 ${o.source === 'akshare' ? AKSHARE_WATCHLIST.length : WATCHLIST.length} 个标的，非全市场扫描`,
+    scope: `预设观察池 ${WATCHLIST.length} 个标的，非全市场扫描`,
     marketCount: new Set(rows.map((a) => a.market)).size,
     signalCount: rows.filter((a) => a.metrics.signals.length).length,
   };
@@ -246,34 +234,6 @@ async function explain(p) {
     };
   }
 }
-function demoNews(cutoff) {
-  return {
-    items: [
-      {
-        date: cutoff,
-        time: cutoff + ' 10:20',
-        source: '虚构演示资讯',
-        stock: '平安银行 · 演示',
-        plate: '银行',
-        code: '000001',
-        content:
-          '【虚构样例】研究团队关注银行板块成交活跃度变化。此条仅用于演示事件时间线，不是真实新闻。',
-      },
-      {
-        date: cutoff,
-        time: cutoff + ' 14:30',
-        source: '虚构演示资讯',
-        stock: '',
-        plate: '有色金属',
-        code: '',
-        content:
-          '【虚构样例】有色品种触发预设量价条件，用于演示数据与事件的并列展示。',
-      },
-    ],
-    scope: '固定的虚构资讯，仅验证展示和筛选流程。',
-    endpoint: '演示样例',
-  };
-}
 async function body(req) {
   let str = '';
   for await (const chunk of req) {
@@ -313,7 +273,6 @@ const server = http.createServer(async (req, res) => {
         markets: MARKETS,
         defaultDate: DEFAULT_DATE,
         watchlistCount: WATCHLIST.length,
-        akshareWatchlistCount: AKSHARE_WATCHLIST.length,
       });
     if (req.method === 'GET' && url.pathname === '/api/snapshot')
       return send(200, await snapshot(p));
@@ -321,8 +280,7 @@ const server = http.createServer(async (req, res) => {
       const s = await snapshot(p),
         asset = s.assets.find((a) => a.id === p.id);
       if (!asset) throw Error('标的不在当前观察池');
-      const extras =
-        s.source === 'company' ? await companyExtras(asset, s.date) : {};
+      const extras = await companyExtras(asset, s.date);
       return send(200, {
         asset,
         history: historicalSignals(asset.bars, s.threshold),
@@ -332,17 +290,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'GET' && url.pathname === '/api/news') {
       const o = options(p);
-      if (o.source === 'akshare')
-        return send(200, {
-          items: [],
-          endpoint: '',
-          scope: 'AKShare模式当前接入期货日线；历史资讯请切换公司数据模式。',
-        });
       return send(
         200,
-        o.source === 'demo'
-          ? demoNews(o.date)
-          : await companyNews(o.date, String(p.keyword || '').slice(0, 60)),
+        await companyNews(o.date, String(p.keyword || '').slice(0, 60)),
       );
     }
     if (req.method === 'POST' && url.pathname === '/api/explain')

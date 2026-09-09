@@ -2,25 +2,29 @@ import { execFile } from 'node:child_process';
 import { readFile, mkdir, writeFile, rename } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AKSHARE_WATCHLIST, normalizeAkshare } from '../lib/akshare-data.mjs';
+import { isSupportedSymbol } from '../lib/futures-supplement.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const cacheFile = resolve(root, '.cache/akshare/daily.json');
-let pending;
+const cacheFile = resolve(root, '.cache/akshare/supplements.json');
+let queue = Promise.resolve();
 const cacheDuration = 5 * 60 * 1000;
 
-async function fetchDaily(force) {
-  if (!force) {
-    try {
-      const cache = JSON.parse(await readFile(cacheFile, 'utf8'));
-      if (
-        cache.schema === 1 &&
-        Date.now() - cache.time < cacheDuration &&
-        Object.keys(cache.errors).length === 0
-      )
-        return { ...cache, cache: true };
-    } catch {}
-  }
+async function fetchDaily(symbols, force) {
+  let cache = { series: {} };
+  try {
+    cache = JSON.parse(await readFile(cacheFile, 'utf8'));
+  } catch {}
+  const missing = symbols.filter(
+    (symbol) =>
+      force ||
+      !Array.isArray(cache.series?.[symbol]?.rows) ||
+      Date.now() - cache.series[symbol].time >= cacheDuration,
+  );
+  if (!missing.length)
+    return {
+      series: Object.fromEntries(symbols.map((s) => [s, cache.series[s].rows])),
+      errors: {},
+    };
   // The public-data worker does not receive company tokens or LLM credentials.
   const env = Object.fromEntries(
     Object.entries(process.env).filter(
@@ -57,41 +61,39 @@ async function fetchDaily(force) {
       },
     );
     child.stdin.on('error', () => {});
-    child.stdin.end(JSON.stringify(AKSHARE_WATCHLIST.map((a) => a.id)));
+    child.stdin.end(JSON.stringify(missing));
   });
-  const data = { ...result, schema: 1, time: Date.now(), cache: false };
+  cache.series ??= {};
+  for (const [symbol, rows] of Object.entries(result.series))
+    cache.series[symbol] = { rows, time: Date.now() };
   await mkdir(dirname(cacheFile), { recursive: true });
   const temporary = cacheFile + '.tmp';
-  await writeFile(temporary, JSON.stringify(data));
+  await writeFile(temporary, JSON.stringify(cache));
   await rename(temporary, cacheFile);
-  return data;
+  return {
+    series: Object.fromEntries(
+      symbols
+        .filter((s) => !result.errors[s] && cache.series[s])
+        .map((s) => [s, cache.series[s].rows]),
+    ),
+    errors: result.errors,
+  };
 }
 
-export async function loadAkshare(cutoff, force = false) {
-  if (!pending)
-    pending = fetchDaily(force).finally(() => {
-      pending = null;
-    });
-  const raw = await pending;
-  const assets = [],
-    errors = [];
-  for (const asset of AKSHARE_WATCHLIST) {
-    try {
-      if (raw.errors[asset.id])
-        throw Error(`AKShare请求失败（${raw.errors[asset.id]}）`);
-      assets.push({
-        ...normalizeAkshare(asset, raw.series[asset.id], cutoff),
-        fetchedAt: new Date(raw.time).toISOString(),
-        cache: raw.cache,
-        providerVersion: raw.version,
-      });
-    } catch (error) {
-      errors.push({
-        ...asset,
-        message: error.message,
-        endpoint: 'AKShare/futures_zh_daily_sina',
-      });
-    }
-  }
-  return { assets, errors };
+export function loadAkshareSeries(symbols, force = false) {
+  if (
+    !Array.isArray(symbols) ||
+    !symbols.length ||
+    symbols.length > 24 ||
+    symbols.some((s) => !isSupportedSymbol(s))
+  )
+    return Promise.reject(Error('无效的期货补充合约'));
+  const task = queue.then(() =>
+    fetchDaily(
+      [...new Set(symbols)].sort((a, b) => a.localeCompare(b)),
+      force,
+    ),
+  );
+  queue = task.catch(() => {});
+  return task;
 }

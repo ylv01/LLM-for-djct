@@ -11,9 +11,9 @@ export const MARKETS = [
 export const DEFAULT_DATE = '2026-07-23';
 export const sourceLabel = (source) =>
   ({
+    unified: '市场行情',
     company: '公司接口真实返回数据',
     akshare: 'AKShare · 新浪期货',
-    demo: '虚构演示数据',
   })[source] || source;
 export const WATCHLIST = [
   { id: '000001', name: '平安银行', market: 'A股', base: 12, unit: '元' },
@@ -54,6 +54,48 @@ export const WATCHLIST = [
     market: '股指期货',
     base: 4300,
     unit: '点',
+  },
+  {
+    id: 'ALZL.SHF',
+    name: '沪铝主连',
+    market: '商品期货',
+    base: 22000,
+    unit: '元/吨',
+  },
+  {
+    id: 'ZNZL.SHF',
+    name: '沪锌主连',
+    market: '商品期货',
+    base: 25000,
+    unit: '元/吨',
+  },
+  {
+    id: 'AUZL.SHF',
+    name: '沪金主连',
+    market: '商品期货',
+    base: 800,
+    unit: '元/克',
+  },
+  {
+    id: 'AGZL.SHF',
+    name: '沪银主连',
+    market: '商品期货',
+    base: 9000,
+    unit: '元/千克',
+  },
+  {
+    id: 'IZL.DCE',
+    name: '铁矿石主连',
+    market: '商品期货',
+    base: 800,
+    unit: '元/吨',
+  },
+  {
+    id: 'MZL.DCE',
+    name: '豆粕主连',
+    market: '商品期货',
+    base: 3000,
+    unit: '元/吨',
   },
   {
     id: 'IFZL.CFE',
@@ -238,7 +280,11 @@ export function analyze(bars, threshold = 1.5) {
           ? '趋势向下'
           : '区间整理';
   const oiChange =
-    last.openInterest !== null && previous?.openInterest > 0
+    last.openInterest !== null &&
+    previous?.openInterest > 0 &&
+    (!last.symbol || !previous.symbol || last.symbol === previous.symbol) &&
+    (last.openInterestBasis ?? 'company') ===
+      (previous.openInterestBasis ?? 'company')
       ? (last.openInterest / previous.openInterest - 1) * 100
       : null;
   const previousMa5 = full
@@ -350,53 +396,6 @@ export function scenario(metrics, priceChange, volumeFactor) {
     note: '替换当前观察日价格和成交量，保持此前20日窗口固定，重新计算触发条件。',
   };
 }
-export function generateDemo(cutoff = DEFAULT_DATE) {
-  const end = new Date(DEFAULT_DATE + 'T00:00:00Z');
-  const days = [];
-  for (let i = 240; i >= 0; i--) {
-    const d = new Date(end);
-    d.setUTCDate(d.getUTCDate() - i);
-    if (d.getUTCDay() !== 0 && d.getUTCDay() !== 6)
-      days.push(d.toISOString().slice(0, 10));
-  }
-  return WATCHLIST.map((asset, index) => {
-    let seed = index + 101,
-      close = asset.base;
-    const rand = () => {
-      seed = (1664525 * seed + 1013904223) >>> 0;
-      return seed / 4294967296;
-    };
-    const raw = days.map((date, i) => {
-      const old = close;
-      const jump =
-        i % 33 === (index % 7) + 26 ||
-        (i === days.length - 1 && index % 4 === 0);
-      close *= 1 + (rand() - 0.48) * 0.025 + (jump ? 0.045 : 0);
-      return {
-        date,
-        open: old,
-        high: Math.max(old, close) * 1.003,
-        low: Math.min(old, close) * 0.997,
-        close,
-        preClose: old,
-        volume: Math.round(
-          (10000 + index * 1100) * (jump ? 2.4 : 0.8 + rand() * 0.4),
-        ),
-        amount: null,
-        openInterest:
-          asset.market === '期权' ? Math.round(6000 + rand() * 2000) : null,
-        premium: asset.market === 'ETF' ? (rand() - 0.5) * 0.2 : null,
-      };
-    });
-    return {
-      ...asset,
-      name: asset.name + ' · 演示',
-      source: 'demo',
-      endpoint: '固定种子生成的虚构日线',
-      ...normalizeBars(raw, cutoff),
-    };
-  });
-}
 export function factsFor(asset, threshold = 1.5) {
   const m = analyze(asset.bars, threshold);
   if (!m) return null;
@@ -404,7 +403,10 @@ export function factsFor(asset, threshold = 1.5) {
     name: asset.name,
     code: asset.id,
     market: asset.market,
-    source: sourceLabel(asset.source),
+    source:
+      asset.supplementation?.volume || asset.supplementation?.openInterest
+        ? '公司行情；期货缺失字段经核对由AKShare补充'
+        : sourceLabel(asset.source),
     asOf: m.date,
     unit: asset.unit,
     close: m.close,
@@ -464,7 +466,12 @@ export function composeEvidence(statements, ids) {
     evidenceIds: selected,
   };
 }
-export function reportMarkdown(assets, asOf, threshold = 1.5, source = 'demo') {
+export function reportMarkdown(
+  assets,
+  asOf,
+  threshold = 1.5,
+  source = 'unified',
+) {
   const f = (n) => (n === null ? '缺失' : n.toFixed(2));
   const rows = assets
     .map((a) => ({ a, m: analyze(a.bars, threshold) }))
@@ -472,7 +479,7 @@ export function reportMarkdown(assets, asOf, threshold = 1.5, source = 'demo') {
   return [
     '# 新AI平台市场观察报告',
     '',
-    `数据模式：${sourceLabel(source)}`,
+    `数据范围：${sourceLabel(source)}`,
     `回放截止日期：${asOf}`,
     `观察范围：${rows.length}个预设标的，非全市场扫描。`,
     '',

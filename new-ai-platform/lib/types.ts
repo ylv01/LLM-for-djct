@@ -12,6 +12,8 @@ export type Bar = {
   nav: number | null;
   navDate: string | null;
   symbol: string | null;
+  fieldSources?: Record<string, string>;
+  openInterestBasis?: string;
 };
 export type Metrics = {
   date: string;
@@ -50,6 +52,12 @@ export type Asset = {
   rejected: number;
   duplicates: number;
   fetchedAt?: string;
+  supplementation?: {
+    volume: number;
+    openInterest: number;
+    conflicts: number;
+    unavailable: number;
+  };
 };
 export type Snapshot = {
   source: string;

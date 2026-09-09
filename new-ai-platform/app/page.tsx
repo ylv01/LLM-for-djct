@@ -224,7 +224,9 @@ function PriceChart({
     }
     return asset.bars
       .map((b, i) => ({
-        ...b,
+        date: b.date,
+        close: b.close,
+        volume: b.volume,
         ma5:
           i >= 4
             ? asset.bars.slice(i - 4, i + 1).reduce((s, r) => s + r.close, 0) /
@@ -448,8 +450,8 @@ function DataTable({
 }
 
 export default function Home() {
+  const source = 'unified';
   const [page, setPage] = useState(0),
-    [source, setSource] = useState('akshare'),
     [date, setDate] = useState(DEFAULT_DATE),
     [dateInput, setDateInput] = useState(DEFAULT_DATE),
     [market, setMarket] = useState('全部市场'),
@@ -460,7 +462,7 @@ export default function Home() {
     [error, setError] = useState(''),
     [query, setQuery] = useState(''),
     [sort, setSort] = useState('signal');
-  const [selected, setSelected] = useState('CU0'),
+  const [selected, setSelected] = useState('CUZL.SHF'),
     [compare, setCompare] = useState<string[]>([]),
     [detail, setDetail] = useState<Detail | null>(null),
     [detailError, setDetailError] = useState('');
@@ -678,7 +680,7 @@ export default function Home() {
           threshold,
           enabled,
           runNow,
-          followLatest: source !== 'demo' && followLatest,
+          followLatest,
           interval: 300,
         }),
       });
@@ -698,7 +700,7 @@ export default function Home() {
       '"';
     const text = [
       [
-        '数据模式',
+        '数据范围',
         '代码',
         '标的',
         '市场',
@@ -879,21 +881,6 @@ export default function Home() {
               </p>
             </div>
             <div className="toolbar">
-              <Choice
-                label="数据模式"
-                value={source}
-                onChange={(value) => {
-                  setSource(value);
-                  setMarket('全部市场');
-                  setQuery('');
-                  setCompare([]);
-                }}
-                items={[
-                  { value: 'akshare', label: 'AKShare期货数据' },
-                  { value: 'company', label: '公司真实数据' },
-                  { value: 'demo', label: '虚构演示数据' },
-                ]}
-              />
               <Input
                 aria-label="回放截止日期"
                 type="date"
@@ -916,18 +903,11 @@ export default function Home() {
               </Button>
             </div>
           </div>
-          <div
-            className={
-              'source-banner ' + (source !== 'demo' ? 'real-source' : '')
-            }
-          >
+          <div className="source-banner real-source">
             <Database size={17} />
             <span>
               <strong>{sourceLabel(source)}</strong> · 截止 {date} ·{' '}
-              {snapshot?.scope || '正在读取观察池'}。
-              {source === 'demo'
-                ? '数值和资讯为虚构样本。'
-                : '各市场以实际返回日期为准。'}
+              {snapshot?.scope || '正在读取观察池'}。 各标的以实际数据日期为准。
             </span>
             <span className="source-time">
               {snapshot ? '读取于 ' + time(snapshot.fetchedAt) : '正在读取'}
@@ -936,7 +916,7 @@ export default function Home() {
           {notice && <output className="notice">{notice}</output>}
           {error && (
             <div className="error-box" role="alert">
-              {error}。没有自动混入演示数据，可切换模式或修改日期后重试。
+              {error}。请检查接口连接或调整日期后重试。
             </div>
           )}
           {snapshot?.errors.length ? (
@@ -1214,9 +1194,7 @@ export default function Home() {
                             </p>
                           ))}
                           <p className="footnote">
-                            {active.source === 'demo'
-                              ? '演示日历仅去除周末，不代表交易所日历。'
-                              : `数据来源：${sourceLabel(active.source)}。`}
+                            公司行情为主，期货缺失字段经量价核对后补充。
                           </p>
                         </div>
                       </Panel>
@@ -1418,7 +1396,6 @@ export default function Home() {
                           <Switch
                             id="follow-latest"
                             checked={followLatest}
-                            disabled={source === 'demo'}
                             onCheckedChange={setFollowLatest}
                           />
                           按今日日期监测
@@ -1455,7 +1432,6 @@ export default function Home() {
                       {monitor && (
                         <span>
                           当前任务：
-                          {sourceLabel(monitor.source)} ·{' '}
                           {monitor.followLatest ? '今日' : monitor.date} ·{' '}
                           {monitor.threshold}×
                         </span>
@@ -1525,7 +1501,6 @@ export default function Home() {
                                 '标的',
                                 '信号',
                                 '数据日期',
-                                '模式',
                                 '阈值',
                                 '记录时间',
                               ].map((s) => (
@@ -1539,7 +1514,6 @@ export default function Home() {
                                 <TableCell>{r.name}</TableCell>
                                 <TableCell>{r.signal}</TableCell>
                                 <TableCell>{r.date}</TableCell>
-                                <TableCell>{sourceLabel(r.source)}</TableCell>
                                 <TableCell>{r.threshold}×</TableCell>
                                 <TableCell>
                                   {new Date(r.createdAt).toLocaleString(
@@ -1619,13 +1593,7 @@ export default function Home() {
                             ))}
                         </div>
                       ) : (
-                        <Empty
-                          text={
-                            source === 'akshare'
-                              ? 'AKShare模式当前提供期货日线。查看历史资讯请切换公司数据模式。'
-                              : '当前查询没有匹配资讯，可调整筛选条件或查询日期。'
-                          }
-                        />
+                        <Empty text="当前查询没有匹配资讯，可调整筛选条件或查询日期。" />
                       )}
                     </Panel>
                     <Panel title="资讯查询范围">
@@ -1762,31 +1730,6 @@ function Extras({ detail }: { detail: Detail }) {
     new Date(value as string | number).toLocaleDateString('en-CA', {
       timeZone: 'Asia/Shanghai',
     });
-  if (asset.source === 'demo')
-    return (
-      <div className="panel-body muted">
-        当前使用虚构演示日线。资金流、真实T型报价、期货分时持仓和价差不以模拟值补齐；切换公司数据查看。
-      </div>
-    );
-  if (asset.source === 'akshare')
-    return (
-      <div className="panel-body">
-        <div className="facts-inline">
-          <span>
-            最新日线持仓 <b>{fmt(last.openInterest, 0)}</b>
-          </span>
-          <span>
-            日线持仓变化 <b>{fmt(asset.metrics.oiChange)}%</b>
-          </span>
-          <span>
-            历史日线 <b>{asset.bars.length}条</b>
-          </span>
-        </div>
-        <p className="footnote">
-          价格、成交量和持仓来自同一份新浪日线序列。数据接口：{asset.endpoint}。
-        </p>
-      </div>
-    );
   if (asset.market === 'ETF')
     return (
       <div className="panel-body">
@@ -2010,7 +1953,7 @@ function Extras({ detail }: { detail: Detail }) {
               </div>
               <p className="footnote">
                 {rows.length}
-                条有效持仓记录；变化基准为当日首个有效值。日线持仓字段缺失，当前日线规则仅使用量价数据。
+                条有效持仓记录；变化基准为当日首个有效值。日线持仓使用公司字段或通过核对的补充值。
               </p>
             </div>
           );

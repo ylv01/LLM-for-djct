@@ -1,14 +1,15 @@
 """Fetch daily OHLC, volume and open interest through AKShare. JSON in/out."""
 import contextlib
 import json
+import re
 import sys
 
-ALLOWED_SYMBOLS = {'CU0', 'RB0', 'AL0', 'ZN0', 'AU0', 'AG0', 'I0', 'M0'}
+SYMBOL_PATTERN = re.compile(r'^(CU|RB|AL|ZN|AU|AG|I|M|IF)(0|\d{4})$')
 
 
 def main():
     symbols = json.loads(sys.stdin.read())
-    if not isinstance(symbols, list) or not symbols or any(s not in ALLOWED_SYMBOLS for s in symbols):
+    if not isinstance(symbols, list) or not symbols or len(symbols) > 24 or any(not isinstance(s, str) or not SYMBOL_PATTERN.fullmatch(s) for s in symbols):
         raise ValueError('Unsupported symbol list')
     with contextlib.redirect_stdout(sys.stderr):
         import akshare as ak

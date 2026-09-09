@@ -31,11 +31,11 @@ async function check(name, fn) {
   console.log(name, checks.at(-1).status);
 }
 let company;
-await check('公司真实行情覆盖8类16标的', async () => {
-  const r = await call('/api/snapshot?source=company&date=2026-07-23');
+await check('统一行情覆盖8类22标的', async () => {
+  const r = await call('/api/snapshot?date=2026-07-23');
   assert.equal(r.status, 200);
   company = r.data;
-  assert.equal(company.assets.length, 16);
+  assert.equal(company.assets.length, 22);
   assert.equal(company.marketCount, 8);
   assert.equal(company.errors.length, 0);
   return company.assets.map((a) => ({
@@ -62,7 +62,7 @@ await check('真实成交量缺失不触发放量', async () => {
   return a.metrics.warnings;
 });
 await check('历史回放不包含截止日以后数据', async () => {
-  const r = await call('/api/snapshot?source=company&date=2026-06-01');
+  const r = await call('/api/snapshot?date=2026-06-01');
   assert.equal(r.status, 200);
   assert.ok(
     r.data.assets.every((a) => a.bars.every((b) => b.date <= '2026-06-01')),
@@ -75,13 +75,10 @@ await check('历史回放不包含截止日以后数据', async () => {
     ),
   };
 });
-await check('虚构数据模式标记与覆盖', async () => {
-  const r = await call('/api/snapshot?source=demo&date=2026-07-23');
-  assert.equal(r.data.assets.length, 16);
-  assert.ok(
-    r.data.assets.every((a) => a.source === 'demo' && a.name.includes('演示')),
-  );
-  return { assets: r.data.assets.length, markets: r.data.marketCount };
+await check('旧数据模式不再提供任何独立或虚构数据', async () => {
+  for (const source of ['demo', 'company', 'akshare'])
+    assert.equal((await call('/api/snapshot?source=' + source)).status, 400);
+  return true;
 });
 for (const [id, key] of [
   ['000001', 'funds'],
@@ -91,7 +88,7 @@ for (const [id, key] of [
 ])
   await check('特色接口 ' + key + ' ' + id, async () => {
     const r = await call(
-      '/api/detail?source=company&date=2026-07-23&id=' + encodeURIComponent(id),
+      '/api/detail?date=2026-07-23&id=' + encodeURIComponent(id),
     );
     assert.equal(r.status, 200);
     const x = r.data.extras[key];
@@ -100,9 +97,7 @@ for (const [id, key] of [
     return { endpoint: x.endpoint, records: x.data.length };
   });
 await check('价差接口返回实际序列', async () => {
-  const r = await call(
-    '/api/detail?source=company&date=2026-07-23&id=IF00.CFE',
-  );
+  const r = await call('/api/detail?date=2026-07-23&id=IF00.CFE');
   const x = r.data.extras.spread;
   assert.ok(x.data && !x.error);
   const groups = Object.entries(x.data);
@@ -113,7 +108,7 @@ await check('价差接口返回实际序列', async () => {
   };
 });
 await check('真实资讯时间戳解析及查询区间过滤', async () => {
-  const r = await call('/api/news?source=company&date=2026-07-23');
+  const r = await call('/api/news?date=2026-07-23');
   assert.equal(r.status, 200);
   assert.ok(Array.isArray(r.data.items));
   assert.ok(r.data.items.length > 0);
@@ -125,18 +120,19 @@ await check('真实资讯时间戳解析及查询区间过滤', async () => {
 await check('情景试算与数值边界', async () => {
   const r = await call('/api/scenario', {
     id: '000001',
-    source: 'company',
     date: '2026-07-23',
     priceChange: 2,
     volumeFactor: 2,
   });
   assert.equal(r.status, 200);
   assert.ok(
-    Math.abs(r.data.close - company.assets[0].metrics.close * 1.02) < 1e-10,
+    Math.abs(
+      r.data.close -
+        company.assets.find((a) => a.id === '000001').metrics.close * 1.02,
+    ) < 1e-10,
   );
   const invalid = await call('/api/scenario', {
     id: '000001',
-    source: 'company',
     date: '2026-07-23',
     priceChange: 50,
     volumeFactor: 2,
@@ -145,8 +141,8 @@ await check('情景试算与数值边界', async () => {
   return r.data;
 });
 await check('报告包含来源模式和规则', async () => {
-  const r = await call('/api/report?source=company&date=2026-07-23');
-  assert.match(r.data.markdown, /公司接口真实返回/);
+  const r = await call('/api/report?date=2026-07-23');
+  assert.match(r.data.markdown, /市场行情/);
   assert.match(r.data.markdown, /此前20/);
   assert.match(r.data.markdown, /非全市场扫描/);
   return { characters: r.data.markdown.length };
@@ -159,7 +155,7 @@ await check('错误日期和模式拒绝', async () => {
 await check('触发日志重复检查去重且最终停止监测', async () => {
   const b = {
     enabled: false,
-    source: 'demo',
+    source: 'unified',
     date: '2026-07-23',
     threshold: 1.5,
     runNow: true,

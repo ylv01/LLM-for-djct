@@ -1,3 +1,4 @@
+import { generateFixture } from './fixtures.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -5,7 +6,6 @@ import {
   normalizeBars,
   historicalSignals,
   scenario,
-  generateDemo,
   reportMarkdown,
   validateDate,
   dateKey,
@@ -103,29 +103,29 @@ test('invalid thresholds and dates fail closed', () => {
   assert.throws(() => validateDate('no-date'));
 });
 test('fixture replay is deterministic and has no future bars', () => {
-  const a = generateDemo('2026-05-20'),
-    b = generateDemo('2026-05-20');
+  const a = generateFixture('2026-05-20'),
+    b = generateFixture('2026-05-20');
   assert.deepEqual(a, b);
   assert.equal(new Set(a.map((x) => x.market)).size, 8);
   assert.ok(a.every((x) => x.bars.every((r) => r.date <= '2026-05-20')));
 });
 test('report retains mode and missing-field distinction', () => {
-  const a = generateDemo('2026-07-23');
+  const a = generateFixture('2026-07-23');
   a[0].bars.at(-1).volume = null;
-  const r = reportMarkdown(a, '2026-07-23', 1.5, 'demo');
-  assert.match(r, /虚构演示数据/);
+  const r = reportMarkdown(a, '2026-07-23', 1.5, 'test-fixture');
+  assert.match(r, /test-fixture/);
   assert.match(r, /缺失/);
   assert.match(r, /非全市场扫描/);
 });
 test('LLM selects valid evidence and preserves source and actual missing-data results', () => {
-  const asset = generateDemo()[0];
+  const asset = generateFixture()[0];
   asset.bars.at(-2).volume = null;
   const f = factsFor(asset),
     s = evidenceStatements(f);
   const r = composeEvidence(s, ['price', 'volume']);
   assert.match(r.text, /阈值是涨跌幅绝对值达到3%/);
   assert.match(r.text, /成交量字段或完整历史均量缺失/);
-  assert.match(r.text, /虚构演示数据/);
+  assert.match(r.text, /test-fixture/);
   assert.ok(r.evidenceIds.includes('limits'));
   assert.match(r.text, /数据检查/);
   assert.throws(() => composeEvidence(s, ['invented_probability']));

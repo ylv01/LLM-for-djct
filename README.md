@@ -18,9 +18,7 @@ Copy-Item secrets/djdata.env.example secrets/djdata.env
 npm run demo
 ```
 
-打开 http://localhost:3000/ 。没有数据接口令牌时，可切换虚构演示数据模式。
-
-默认使用AKShare期货模式，不需要公司令牌，支持8个商品连续序列的五年日线、成交量、持仓和联合信号；Python由 `AKSHARE_PYTHON` 配置。公司模式继续提供8类市场与历史资讯。
+打开 http://localhost:3000/ 。平台统一展示行情，不再提供公司/AKShare/演示模式选择。公司接口是主数据源；AKShare仅补期货缺失的成交量和持仓，Python由 `AKSHARE_PYTHON` 配置。使用前需填写有效的公司接口令牌。具体规则与后续分析路线见[统一数据说明](new-ai-platform/docs/数据统一与分析路线.md)。
 
 ## 配置分层
 
