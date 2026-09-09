@@ -293,7 +293,7 @@ export function historicalSignals(bars, threshold = 1.5) {
     count: samples.length,
     positiveCount: samples.filter((x) => x.return5 > 0).length,
     average: mean(samples.map((x) => x.return5)),
-    note: '截至回放日期、后续5条日线已完整的非重叠样本；描述样本表现，不是未来上涨概率。',
+    note: '统计截至回放日期、后续5条日线已完整的非重叠样本。',
   };
 }
 export function scenario(metrics, priceChange, volumeFactor) {
@@ -317,7 +317,7 @@ export function scenario(metrics, priceChange, volumeFactor) {
       close > metrics.priorHigh &&
       ratio !== null &&
       ratio >= metrics.threshold,
-    note: '替换当前观察日价格和成交量、固定此前20日窗口的敏感性分析；不代表下一交易日预测。',
+    note: '替换当前观察日价格和成交量，保持此前20日窗口固定，重新计算触发条件。',
   };
 }
 export function generateDemo(cutoff = DEFAULT_DATE) {
@@ -386,15 +386,13 @@ export function factsFor(asset, threshold = 1.5) {
     priceChangeThresholdPercent: 3,
     trend: m.trend,
     signals: m.signals,
-    missing: [
-      ...(['商品期货', '股指期货', '期权'].includes(asset.market) &&
+    missing:
+      ['商品期货', '股指期货', '期权'].includes(asset.market) &&
       asset.bars.at(-1).openInterest === null
         ? ['当前日线未提供持仓量']
-        : []),
-      '未提供可用于证明行情原因的事件证据',
-    ],
+        : [],
     warnings: m.warnings,
-    scope: '仅描述当前规则状态，不预测未来，不提供买卖建议',
+    scope: '基于日线量价指标和当前触发规则生成分析摘要',
   };
 }
 export function evidenceStatements(f) {
@@ -408,7 +406,9 @@ export function evidenceStatements(f) {
         : `成交量相对此前20条日线均量为${n(f.volumeRatio)}倍，放量阈值是${f.volumeThreshold}倍；${f.volumeRatio >= f.volumeThreshold ? '达到' : '未达到'}该量能条件。`,
     trend: `当前规则状态为“${f.trend}”；趋势向上的定义是收盘价高于MA5且MA5高于MA20，趋势向下反向判断。`,
     signal: `已触发：${f.signals.join('、') || '无异常规则'}。放量突破还要求收盘高于此前20条日线最高价${n(f.prior20High)}${f.unit}，历史窗口不含观察日。`,
-    limits: `${[...f.missing, ...f.warnings].join('；')}。规则状态不代表未来方向、概率或买卖建议。`,
+    limits: [...f.missing, ...f.warnings].length
+      ? `数据检查：${[...f.missing, ...f.warnings].join('；')}。`
+      : '',
   };
 }
 export function composeEvidence(statements, ids) {
@@ -419,7 +419,9 @@ export function composeEvidence(statements, ids) {
     ids.some((id) => typeof id !== 'string' || !Object.hasOwn(statements, id))
   )
     throw Error('模型选择了无效的证据');
-  const selected = [...new Set(['overview', ...ids, 'limits'])];
+  const selected = [...new Set(['overview', ...ids, 'limits'])].filter(
+    (id) => statements[id],
+  );
   return {
     text: selected.map((id) => statements[id]).join('\n\n'),
     evidenceIds: selected,
@@ -452,7 +454,7 @@ export function reportMarkdown(assets, asOf, threshold = 1.5, source = 'demo') {
     '趋势向上：收盘价 > MA5 > MA20；趋势向下反向判断。价格异动：单日收盘变化绝对值 ≥ 3%。',
     '成交量倍数由同一标的同一接口计算，不跨市场比较绝对成交量。股票和ETF收益未复权；期货连续序列可能包含换月跳变。',
     '真实数据取接口返回的最后一个不晚于截止日期的观测值，缺失字段不补零；部分市场数据日期可能不同。',
-    '历史样本统计不是未来概率；情景分析是替换当前观测值后的规则敏感性试算。',
+    '历史回放统计同条件信号后5条日线的收益；情景分析替换当前价格和成交量，保持历史窗口固定。',
     '',
     '## 数据来源',
     '',

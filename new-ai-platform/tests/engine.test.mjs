@@ -117,14 +117,17 @@ test('report retains mode and missing-field distinction', () => {
   assert.match(r, /缺失/);
   assert.match(r, /非全市场扫描/);
 });
-test('LLM may select only verified evidence; limits and source cannot be omitted', () => {
-  const f = factsFor(generateDemo()[0]),
+test('LLM selects valid evidence and preserves source and actual missing-data results', () => {
+  const asset = generateDemo()[0];
+  asset.bars.at(-2).volume = null;
+  const f = factsFor(asset),
     s = evidenceStatements(f);
   const r = composeEvidence(s, ['price', 'volume']);
   assert.match(r.text, /阈值是涨跌幅绝对值达到3%/);
-  assert.match(r.text, /放量阈值是1.5倍/);
+  assert.match(r.text, /成交量字段或完整历史均量缺失/);
   assert.match(r.text, /虚构演示数据/);
   assert.ok(r.evidenceIds.includes('limits'));
+  assert.match(r.text, /数据检查/);
   assert.throws(() => composeEvidence(s, ['invented_probability']));
   assert.throws(() => composeEvidence(s, ['__proto__']));
 });

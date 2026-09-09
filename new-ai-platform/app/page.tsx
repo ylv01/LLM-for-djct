@@ -1276,7 +1276,7 @@ export default function Home() {
                             </strong>
                           </div>
                           <p className="footnote">
-                            此试算不预测未来价格，也不计算下一交易日窗口。
+                            调整当前价格和成交量，保持此前20日窗口固定。
                           </p>
                         </div>
                       </Panel>
@@ -1302,7 +1302,7 @@ export default function Home() {
                               </strong>
                             </span>
                             <span className="subtle-tag">
-                              样本表现 ≠ 预测概率
+                              后5条日线收益统计
                             </span>
                           </div>
                           <p className="footnote">
@@ -1524,7 +1524,7 @@ export default function Home() {
                       <div>
                         <strong>同期资讯时间线</strong>
                         <p>
-                          最多读取截止日前3日至截止日的40条资讯，并按内容去重。关联展示不代表已证实因果关系。
+                          最多读取截止日前3日至截止日的40条资讯，按内容去重并展示股票、板块关联。
                         </p>
                       </div>
                     </div>
@@ -1579,12 +1579,12 @@ export default function Home() {
                             ))}
                         </div>
                       ) : (
-                        <Empty text="当前查询没有返回匹配资讯。这不代表市场没有新闻；可更换日期或用演示模式验证时间线。" />
+                        <Empty text="当前查询没有匹配资讯，可调整筛选条件或查询日期。" />
                       )}
                     </Panel>
-                    <Panel title="数据与事件的解释边界">
+                    <Panel title="资讯查询范围">
                       <div className="panel-body summary-text">
-                        平台可以核对事件发生时间、涉及标的与同期行情；接口没有返回的消息和原因不会补写。当前只读取第一页40条资讯，关联展示不代表因果关系，也不表示完整覆盖。
+                        当前读取第一页40条资讯，展示事件时间、来源、相关股票与板块。搜索框筛选已读取的内容。
                       </div>
                     </Panel>
                   </>
@@ -1688,7 +1688,7 @@ export default function Home() {
                           ),
                         )}
                         <p className="footnote">
-                          历史统计描述已发生样本，不是未来概率。完整导出报告包含各标的数据日期、有效记录数和警告项。
+                          完整导出报告包含各标的数据日期、有效记录数、计算规则和数据检查结果。
                         </p>
                       </article>
                     ) : (
@@ -1871,10 +1871,7 @@ function Extras({ detail }: { detail: Detail }) {
               ) : (
                 <Empty text="当前区间没有资金数据" />
               )}
-              <p className="footnote">
-                数据来源 {value.endpoint} ·
-                资金类别是供应商统计口径，不代表实际投资者身份。
-              </p>
+              <p className="footnote">数据来源 {value.endpoint}</p>
             </div>
           );
         }
@@ -1911,7 +1908,7 @@ function Extras({ detail }: { detail: Detail }) {
                       </span>
                     </div>
                     <p className="footnote">
-                      最近30个自然日返回样本，分位定义为样本中不大于最新值的占比，非预测概率。
+                      最近30个自然日返回样本，分位为样本中不大于最新值的占比。
                     </p>
                   </div>
                 );
@@ -1951,7 +1948,7 @@ function Extras({ detail }: { detail: Detail }) {
               </div>
               <p className="footnote">
                 {rows.length}
-                条有效持仓记录；这是当日首尾变化，不是相对前一日收盘的增仓。期货日线仍未提供持仓量，未将此值混入日线规则。
+                条有效持仓记录；变化基准为当日首个有效值。日线持仓字段缺失，当前日线规则仅使用量价数据。
               </p>
             </div>
           );
