@@ -16,6 +16,7 @@ import {
 } from '../lib/market-engine.mjs';
 import { companyExtras, companyNews, clearCompanyCache } from './company.mjs';
 import { loadMarket } from './market-data.mjs';
+import { createResearchService } from './research.mjs';
 
 const PORT = 8788;
 const snapshots = new Map();
@@ -103,6 +104,7 @@ async function runMonitor() {
   try {
     const date = monitor.followLatest ? dateKey(Date.now()) : monitor.date;
     const s = await snapshot({ ...monitor, date });
+    research.onMonitor(s);
     const existing = new Set(monitor.records.map((x) => x.key));
     for (const a of s.assets)
       for (const signal of a.metrics.signals) {
@@ -137,6 +139,7 @@ async function runMonitor() {
     await saveMonitor();
   }
 }
+const research = await createResearchService({ snapshot, options });
 setInterval(() => {
   if (
     monitor.enabled &&
@@ -276,6 +279,12 @@ const server = http.createServer(async (req, res) => {
       });
     if (req.method === 'GET' && url.pathname === '/api/snapshot')
       return send(200, await snapshot(p));
+    if (req.method === 'GET' && url.pathname === '/api/research')
+      return send(200, research.view(options(p), p.id));
+    if (req.method === 'POST' && url.pathname === '/api/research')
+      return send(202, await research.configure(await body(req)));
+    if (req.method === 'GET' && url.pathname === '/api/research/report')
+      return send(200, research.markdown(options(p), p.id));
     if (req.method === 'GET' && url.pathname === '/api/detail') {
       const s = await snapshot(p),
         asset = s.assets.find((a) => a.id === p.id);
@@ -337,6 +346,8 @@ const server = http.createServer(async (req, res) => {
     send(400, { error: e.message || '请求失败' });
   }
 });
-server.listen(PORT, '127.0.0.1', () =>
-  console.log(`New AI data service: http://127.0.0.1:${PORT}`),
-);
+server.listen(PORT, '127.0.0.1', () => {
+  console.log(`New AI data service: http://127.0.0.1:${PORT}`);
+  research.start();
+});
+server.on('close', () => research.stop());
