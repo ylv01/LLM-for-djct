@@ -1,0 +1,2 @@
+# Tested with Python 3.13.9. Install using the Python selected by AKSHARE_PYTHON.
+akshare==1.18.64

@@ -12,12 +12,15 @@
 git clone https://github.com/ylv01/LLM-for-djct.git
 cd LLM-for-djct/new-ai-platform
 npm ci
+python -m pip install -r requirements-akshare.txt
 Copy-Item secrets/djdata.env.example secrets/djdata.env
 # 在 secrets/djdata.env 中填写自己的公司接口令牌
 npm run demo
 ```
 
 打开 http://localhost:3000/ 。没有数据接口令牌时，可切换虚构演示数据模式。
+
+默认使用AKShare期货模式，不需要公司令牌，支持8个商品连续序列的五年日线、成交量、持仓和联合信号；Python由 `AKSHARE_PYTHON` 配置。公司模式继续提供8类市场与历史资讯。
 
 ## 配置分层
 

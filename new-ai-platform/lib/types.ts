@@ -26,6 +26,9 @@ export type Metrics = {
   maxDrawdown: number;
   dailyVol: number | null;
   oiChange: number | null;
+  trendGap: number | null;
+  trendStrengthening: boolean;
+  volumeInterestExpansion: boolean;
   trend: string;
   signals: string[];
   warnings: string[];

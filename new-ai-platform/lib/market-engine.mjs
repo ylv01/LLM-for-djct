@@ -9,6 +9,12 @@ export const MARKETS = [
   '贵金属',
 ];
 export const DEFAULT_DATE = '2026-07-23';
+export const sourceLabel = (source) =>
+  ({
+    company: '公司接口真实返回数据',
+    akshare: 'AKShare · 新浪期货',
+    demo: '虚构演示数据',
+  })[source] || source;
 export const WATCHLIST = [
   { id: '000001', name: '平安银行', market: 'A股', base: 12, unit: '元' },
   { id: '600519', name: '贵州茅台', market: 'A股', base: 1500, unit: '元' },
@@ -235,6 +241,27 @@ export function analyze(bars, threshold = 1.5) {
     last.openInterest !== null && previous?.openInterest > 0
       ? (last.openInterest / previous.openInterest - 1) * 100
       : null;
+  const previousMa5 = full
+    ? mean(bars.slice(-6, -1).map((b) => b.close))
+    : null;
+  const previousMa20 = full ? mean(prior.map((b) => b.close)) : null;
+  const trendGap = ma20 > 0 ? (ma5 / ma20 - 1) * 100 : null;
+  const previousGap =
+    previousMa20 > 0 ? (previousMa5 / previousMa20 - 1) * 100 : null;
+  const trendStrengthening =
+    trend === '趋势向上' &&
+    previousGap !== null &&
+    ma20 > previousMa20 &&
+    trendGap > previousGap;
+  if (trendStrengthening) signals.push('趋势增强');
+  const volumeInterestExpansion =
+    volumeRatio !== null &&
+    volumeRatio >= threshold &&
+    oiChange !== null &&
+    oiChange > 0;
+  if (volumeInterestExpansion) signals.push('放量增仓');
+  if (trendStrengthening && volumeInterestExpansion)
+    signals.push('趋势增强且放量增仓');
   const warnings = [];
   if (!full) warnings.push('不足21条日线，无法计算完整20日规则');
   if (full && !validVolumes)
@@ -263,6 +290,9 @@ export function analyze(bars, threshold = 1.5) {
     maxDrawdown,
     dailyVol,
     oiChange,
+    trendGap,
+    trendStrengthening,
+    volumeInterestExpansion,
     trend,
     signals,
     warnings,
@@ -374,7 +404,7 @@ export function factsFor(asset, threshold = 1.5) {
     name: asset.name,
     code: asset.id,
     market: asset.market,
-    source: asset.source === 'demo' ? '虚构演示数据' : '公司数据接口',
+    source: sourceLabel(asset.source),
     asOf: m.date,
     unit: asset.unit,
     close: m.close,
@@ -385,13 +415,15 @@ export function factsFor(asset, threshold = 1.5) {
     volumeThreshold: threshold,
     priceChangeThresholdPercent: 3,
     trend: m.trend,
+    oiChange: m.oiChange,
+    trendStrengthening: m.trendStrengthening,
     signals: m.signals,
     missing:
       ['商品期货', '股指期货', '期权'].includes(asset.market) &&
       asset.bars.at(-1).openInterest === null
         ? ['当前日线未提供持仓量']
         : [],
-    warnings: m.warnings,
+    warnings: [...m.warnings, ...(asset.notes || [])],
     scope: '基于日线量价指标和当前触发规则生成分析摘要',
   };
 }
@@ -405,6 +437,11 @@ export function evidenceStatements(f) {
         ? '成交量字段或完整历史均量缺失，未作放量判定。'
         : `成交量相对此前20条日线均量为${n(f.volumeRatio)}倍，放量阈值是${f.volumeThreshold}倍；${f.volumeRatio >= f.volumeThreshold ? '达到' : '未达到'}该量能条件。`,
     trend: `当前规则状态为“${f.trend}”；趋势向上的定义是收盘价高于MA5且MA5高于MA20，趋势向下反向判断。`,
+    interest:
+      f.oiChange === null
+        ? ''
+        : `日线持仓相对上一条日线变化${n(f.oiChange)}%。放量增仓要求成交量倍数达到${f.volumeThreshold}倍且持仓变化为正。`,
+    strength: `趋势增强条件${f.trendStrengthening ? '已达到' : '未达到'}：均线向上排列，MA20上升，MA5相对MA20的偏离较上一条日线扩大。`,
     signal: `已触发：${f.signals.join('、') || '无异常规则'}。放量突破还要求收盘高于此前20条日线最高价${n(f.prior20High)}${f.unit}，历史窗口不含观察日。`,
     limits: [...f.missing, ...f.warnings].length
       ? `数据检查：${[...f.missing, ...f.warnings].join('；')}。`
@@ -435,7 +472,7 @@ export function reportMarkdown(assets, asOf, threshold = 1.5, source = 'demo') {
   return [
     '# 新AI平台市场观察报告',
     '',
-    `数据模式：${source === 'demo' ? '虚构演示数据' : '公司接口真实返回数据'}`,
+    `数据模式：${sourceLabel(source)}`,
     `回放截止日期：${asOf}`,
     `观察范围：${rows.length}个预设标的，非全市场扫描。`,
     '',
@@ -452,6 +489,7 @@ export function reportMarkdown(assets, asOf, threshold = 1.5, source = 'demo') {
     '',
     `放量突破：收盘价高于此前20条有效日线最高价，且当日成交量/此前20条日线均量 ≥ ${threshold}。历史窗口不包含观察日。`,
     '趋势向上：收盘价 > MA5 > MA20；趋势向下反向判断。价格异动：单日收盘变化绝对值 ≥ 3%。',
+    '趋势增强：向上排列、MA20上升且MA5/MA20偏离扩大。放量增仓：量能达到阈值且日线持仓增长；两者同时成立产生联合信号。',
     '成交量倍数由同一标的同一接口计算，不跨市场比较绝对成交量。股票和ETF收益未复权；期货连续序列可能包含换月跳变。',
     '真实数据取接口返回的最后一个不晚于截止日期的观测值，缺失字段不补零；部分市场数据日期可能不同。',
     '历史回放统计同条件信号后5条日线的收益；情景分析替换当前价格和成交量，保持历史窗口固定。',

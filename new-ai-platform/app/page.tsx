@@ -66,7 +66,12 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Switch } from '@/components/ui/switch';
 import { Slider } from '@/components/ui/slider';
 import { Skeleton } from '@/components/ui/skeleton';
-import { MARKETS, DEFAULT_DATE, scenario } from '@/lib/market-engine.mjs';
+import {
+  MARKETS,
+  DEFAULT_DATE,
+  scenario,
+  sourceLabel,
+} from '@/lib/market-engine.mjs';
 import type { Asset, Snapshot, Detail, News, Monitor } from '@/lib/types';
 
 const nav = [
@@ -444,7 +449,7 @@ function DataTable({
 
 export default function Home() {
   const [page, setPage] = useState(0),
-    [source, setSource] = useState('company'),
+    [source, setSource] = useState('akshare'),
     [date, setDate] = useState(DEFAULT_DATE),
     [dateInput, setDateInput] = useState(DEFAULT_DATE),
     [market, setMarket] = useState('全部市场'),
@@ -455,7 +460,7 @@ export default function Home() {
     [error, setError] = useState(''),
     [query, setQuery] = useState(''),
     [sort, setSort] = useState('signal');
-  const [selected, setSelected] = useState('CUZL.SHF'),
+  const [selected, setSelected] = useState('CU0'),
     [compare, setCompare] = useState<string[]>([]),
     [detail, setDetail] = useState<Detail | null>(null),
     [detailError, setDetailError] = useState('');
@@ -479,6 +484,7 @@ export default function Home() {
     [followLatest, setFollowLatest] = useState(false);
   const [notice, setNotice] = useState('');
   const requestEpoch = useRef(0);
+  const lastRefresh = useRef(0);
   const params = useMemo(
     () =>
       new URLSearchParams({
@@ -499,9 +505,14 @@ export default function Home() {
       setAsking(false);
       setAnswer(null);
     });
-    api<Snapshot>('/api/snapshot?' + params + (refresh ? '&refresh=1' : ''), {
-      signal: abort.signal,
-    })
+    const forceRefresh = refresh !== lastRefresh.current;
+    lastRefresh.current = refresh;
+    api<Snapshot>(
+      '/api/snapshot?' + params + (forceRefresh ? '&refresh=1' : ''),
+      {
+        signal: abort.signal,
+      },
+    )
       .then((s) => {
         setSnapshot(s);
         setSelected((id) =>
@@ -667,7 +678,7 @@ export default function Home() {
           threshold,
           enabled,
           runNow,
-          followLatest: source === 'company' && followLatest,
+          followLatest: source !== 'demo' && followLatest,
           interval: 300,
         }),
       });
@@ -847,9 +858,7 @@ export default function Home() {
           </div>
           <span className="status-pill">
             <span className="live-dot" />
-            {source === 'company'
-              ? '公司数据 · 历史回放'
-              : '虚构数据 · 功能演示'}
+            {sourceLabel(source)} · 历史回放
           </span>
         </header>
         <main className="workspace">
@@ -873,8 +882,14 @@ export default function Home() {
               <Choice
                 label="数据模式"
                 value={source}
-                onChange={setSource}
+                onChange={(value) => {
+                  setSource(value);
+                  setMarket('全部市场');
+                  setQuery('');
+                  setCompare([]);
+                }}
                 items={[
+                  { value: 'akshare', label: 'AKShare期货数据' },
                   { value: 'company', label: '公司真实数据' },
                   { value: 'demo', label: '虚构演示数据' },
                 ]}
@@ -903,15 +918,13 @@ export default function Home() {
           </div>
           <div
             className={
-              'source-banner ' + (source === 'company' ? 'real-source' : '')
+              'source-banner ' + (source !== 'demo' ? 'real-source' : '')
             }
           >
             <Database size={17} />
             <span>
-              <strong>
-                {source === 'company' ? '公司接口真实返回' : '虚构演示数据'}
-              </strong>{' '}
-              · 截止 {date} · 预设16个观察标的，非全市场扫描。
+              <strong>{sourceLabel(source)}</strong> · 截止 {date} ·{' '}
+              {snapshot?.scope || '正在读取观察池'}。
               {source === 'demo'
                 ? '数值和资讯为虚构样本。'
                 : '各市场以实际返回日期为准。'}
@@ -974,6 +987,24 @@ export default function Home() {
                         )}
                         note="存在缺失或连续合约切换的标的"
                       />
+                    </div>
+                    <div className="overview-insight">
+                      <div>
+                        <Activity size={20} />
+                        <strong>量价持仓联合发现</strong>
+                      </div>
+                      <p>
+                        {assets
+                          .filter((a) =>
+                            a.metrics.signals.includes('趋势增强且放量增仓'),
+                          )
+                          .map(
+                            (a) =>
+                              `${a.name}：量能${fmt(a.metrics.volumeRatio)}倍，持仓增长${fmt(a.metrics.oiChange)}%`,
+                          )
+                          .join('；') ||
+                          '当前观察池尚未同时满足趋势增强、成交放量与持仓增长条件。'}
+                      </p>
                     </div>
                     <div className="overview-insight">
                       <div>
@@ -1156,6 +1187,16 @@ export default function Home() {
                                 '日线持仓变化',
                                 `${fmt(active.metrics.oiChange)}%`,
                               ],
+                              [
+                                '趋势增强',
+                                active.metrics.trendStrengthening ? '是' : '否',
+                              ],
+                              [
+                                '放量增仓',
+                                active.metrics.volumeInterestExpansion
+                                  ? '是'
+                                  : '否',
+                              ],
                             ].map(([k, v]) => (
                               <div key={k}>
                                 <dt>{k}</dt>
@@ -1165,6 +1206,7 @@ export default function Home() {
                           </dl>
                           <p className="footnote">
                             放量突破需同时满足收盘高于此前20日最高价、成交量倍数达到阈值。日收益波动率按最近最多59个对数收益计算，不作年化。
+                            趋势增强要求均线向上排列、MA20上升及均线偏离扩大；放量增仓要求量能达标且持仓增长。
                           </p>
                           {active.metrics.warnings.map((w) => (
                             <p className="data-warning" key={w}>
@@ -1174,7 +1216,7 @@ export default function Home() {
                           <p className="footnote">
                             {active.source === 'demo'
                               ? '演示日历仅去除周末，不代表交易所日历。'
-                              : '公司源数据未经独立行情源核对；股票和ETF未复权，连续合约存在换月影响。'}
+                              : `数据来源：${sourceLabel(active.source)}。`}
                           </p>
                         </div>
                       </Panel>
@@ -1413,7 +1455,7 @@ export default function Home() {
                       {monitor && (
                         <span>
                           当前任务：
-                          {monitor.source === 'demo' ? '演示' : '公司'} ·{' '}
+                          {sourceLabel(monitor.source)} ·{' '}
                           {monitor.followLatest ? '今日' : monitor.date} ·{' '}
                           {monitor.threshold}×
                         </span>
@@ -1497,9 +1539,7 @@ export default function Home() {
                                 <TableCell>{r.name}</TableCell>
                                 <TableCell>{r.signal}</TableCell>
                                 <TableCell>{r.date}</TableCell>
-                                <TableCell>
-                                  {r.source === 'demo' ? '演示' : '公司'}
-                                </TableCell>
+                                <TableCell>{sourceLabel(r.source)}</TableCell>
                                 <TableCell>{r.threshold}×</TableCell>
                                 <TableCell>
                                   {new Date(r.createdAt).toLocaleString(
@@ -1579,7 +1619,13 @@ export default function Home() {
                             ))}
                         </div>
                       ) : (
-                        <Empty text="当前查询没有匹配资讯，可调整筛选条件或查询日期。" />
+                        <Empty
+                          text={
+                            source === 'akshare'
+                              ? 'AKShare模式当前提供期货日线。查看历史资讯请切换公司数据模式。'
+                              : '当前查询没有匹配资讯，可调整筛选条件或查询日期。'
+                          }
+                        />
                       )}
                     </Panel>
                     <Panel title="资讯查询范围">
@@ -1631,10 +1677,7 @@ export default function Home() {
                         </div>
                         <h2>市场观察报告</h2>
                         <p className="report-source">
-                          {source === 'company'
-                            ? '公司接口真实返回数据'
-                            : '虚构演示数据'}{' '}
-                          · {assets.length}个预设观察标的
+                          {sourceLabel(source)} · {assets.length}个预设观察标的
                         </p>
                         <h3>观察结果</h3>
                         <Table>
@@ -1723,6 +1766,25 @@ function Extras({ detail }: { detail: Detail }) {
     return (
       <div className="panel-body muted">
         当前使用虚构演示日线。资金流、真实T型报价、期货分时持仓和价差不以模拟值补齐；切换公司数据查看。
+      </div>
+    );
+  if (asset.source === 'akshare')
+    return (
+      <div className="panel-body">
+        <div className="facts-inline">
+          <span>
+            最新日线持仓 <b>{fmt(last.openInterest, 0)}</b>
+          </span>
+          <span>
+            日线持仓变化 <b>{fmt(asset.metrics.oiChange)}%</b>
+          </span>
+          <span>
+            历史日线 <b>{asset.bars.length}条</b>
+          </span>
+        </div>
+        <p className="footnote">
+          价格、成交量和持仓来自同一份新浪日线序列。数据接口：{asset.endpoint}。
+        </p>
       </div>
     );
   if (asset.market === 'ETF')
