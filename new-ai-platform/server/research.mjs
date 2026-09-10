@@ -14,6 +14,8 @@ export async function createResearchService({
   snapshot,
   options,
   summarize = summarizeResearch,
+  collectContext = async () => null,
+  enrich = async () => {},
   stateDirectory = '.cache/research',
 }) {
   const file = join(stateDirectory, 'state.json');
@@ -143,15 +145,23 @@ export async function createResearchService({
         threshold,
         ...(force ? { refresh: '1' } : {}),
       });
+      try {
+        s.context = await collectContext(s, ownController.signal);
+      } catch {
+        s.context = {
+          events: [],
+          funds: {},
+          errors: [{ kind: 'context', message: '事件资金读取失败，下轮重试' }],
+          coverage: null,
+        };
+      }
       if (ownController.signal.aborted) return;
       const previous =
         latestFor(task) ||
-        (task.followLatest
-          ? runs.find(
-              (r) =>
-                r.followLatest && r.threshold === threshold && r.date < date,
-            )
-          : null);
+        runs
+          .filter((r) => r.threshold === threshold && r.date < date)
+          .sort((a, b) => b.date.localeCompare(a.date))[0] ||
+        null;
       const result = buildResearch(s, previous);
       const unchanged =
         sameScope(previous, task) &&
@@ -160,7 +170,7 @@ export async function createResearchService({
         run = previous;
         run.checkedAt = now();
         run.unchangedChecks++;
-        if (run.ai.status === 'complete' && !force) {
+        if (run.ai.status === 'complete' && !run.enrichmentError && !force) {
           lastCheck = {
             date,
             threshold,
@@ -199,7 +209,7 @@ export async function createResearchService({
         runs = runs.slice(0, 30);
       }
       // The rule cards are immediately available while the model is working.
-      job.phase = 'summarizing';
+      job.phase = 'enriching';
       run.ai = {
         ...run.ai,
         status: 'running',
@@ -207,6 +217,16 @@ export async function createResearchService({
         attempts: run.ai.attempts + 1,
       };
       await persist();
+      try {
+        run.enrichmentError = null;
+        await enrich(run, s, ownController.signal, force);
+      } catch (error) {
+        run.enrichmentError = ownController.signal.aborted
+          ? '研究范围切换'
+          : error.message;
+      }
+      if (ownController.signal.aborted) throw Error('研究范围切换');
+      job.phase = 'summarizing';
       const modelStarted = Date.now();
       try {
         const summary = await summarize(run, ownController.signal);
@@ -244,6 +264,14 @@ export async function createResearchService({
         error: null,
       };
     } catch {
+      if (run && ownController.signal.aborted)
+        run.ai = {
+          ...run.ai,
+          status: 'fallback',
+          error: '研究范围切换，保留本轮规则结果',
+          summary: '',
+          observations: [],
+        };
       if (!ownController.signal.aborted)
         lastCheck = {
           date,

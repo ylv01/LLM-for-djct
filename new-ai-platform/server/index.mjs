@@ -17,6 +17,8 @@ import {
 import { companyExtras, companyNews, clearCompanyCache } from './company.mjs';
 import { loadMarket } from './market-data.mjs';
 import { createResearchService } from './research.mjs';
+import { collectResearchContext, enrichResearch } from './research-context.mjs';
+import { simulatePath, assessRisk } from '../lib/research-analytics.mjs';
 
 const PORT = 8788;
 const snapshots = new Map();
@@ -139,7 +141,12 @@ async function runMonitor() {
     await saveMonitor();
   }
 }
-const research = await createResearchService({ snapshot, options });
+const research = await createResearchService({
+  snapshot,
+  options,
+  collectContext: collectResearchContext,
+  enrich: enrichResearch,
+});
 setInterval(() => {
   if (
     monitor.enabled &&
@@ -315,6 +322,19 @@ const server = http.createServer(async (req, res) => {
         200,
         scenario(a.metrics, Number(b.priceChange), Number(b.volumeFactor)),
       );
+    }
+    if (req.method === 'POST' && url.pathname === '/api/scenario/path') {
+      const b = await body(req),
+        s = await snapshot(b),
+        a = s.assets.find((a) => a.id === b.id);
+      if (!a) throw Error('标的不在当前观察池');
+      const result = simulatePath(a.bars, s.threshold, b.steps);
+      result.path = result.path.map((p) => ({
+        ...p,
+        risk: assessRisk({ ...a, metrics: p.metrics }),
+        metrics: undefined,
+      }));
+      return send(200, result);
     }
     if (req.method === 'GET' && url.pathname === '/api/report') {
       const s = await snapshot(p);

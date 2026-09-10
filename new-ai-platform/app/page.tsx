@@ -488,6 +488,32 @@ export default function Home() {
     [followLatest, setFollowLatest] = useState(false);
   const [notice, setNotice] = useState('');
   const [researchFollowToday, setResearchFollowToday] = useState(false);
+  const [researchReady, setResearchReady] = useState(false);
+  const [researchInitError, setResearchInitError] = useState('');
+  const [researchInitAttempt, setResearchInitAttempt] = useState(0);
+  useEffect(() => {
+    const abort = new AbortController();
+    void api<{
+      config: {
+        effectiveDate: string;
+        threshold: number;
+        followLatest: boolean;
+      };
+    }>('/api/research', { signal: abort.signal })
+      .then(({ config }) => {
+        if (abort.signal.aborted) return;
+        setDate(config.effectiveDate);
+        setDateInput(config.effectiveDate);
+        setThreshold(config.threshold);
+        setResearchFollowToday(config.followLatest);
+        setResearchReady(true);
+        setResearchInitError('');
+      })
+      .catch((e) => {
+        if (!abort.signal.aborted) setResearchInitError(e.message);
+      });
+    return () => abort.abort();
+  }, [researchInitAttempt]);
   const requestEpoch = useRef(0);
   const lastRefresh = useRef(0);
   const params = useMemo(
@@ -955,13 +981,25 @@ export default function Home() {
           </div>
           {notice && <output className="notice">{notice}</output>}
           <div hidden={page !== 0 && page !== 4}>
-            <ResearchFeed
-              date={date}
-              threshold={threshold}
-              refresh={refresh}
-              followLatest={researchFollowToday}
-              onSelect={selectAsset}
-            />
+            <>
+              {researchInitError && (
+                <div className="error-box">
+                  研究配置读取失败：{researchInitError}{' '}
+                  <Button onClick={() => setResearchInitAttempt((n) => n + 1)}>
+                    重试读取
+                  </Button>
+                </div>
+              )}
+              {researchReady && (
+                <ResearchFeed
+                  date={date}
+                  threshold={threshold}
+                  refresh={refresh}
+                  followLatest={researchFollowToday}
+                  onSelect={selectAsset}
+                />
+              )}
+            </>
           </div>
           {error && (
             <div className="error-box" role="alert">

@@ -16,6 +16,7 @@ import type {
   ResearchState,
   ResearchAIStatus,
 } from '@/lib/research-types';
+import { ResearchAnalysis } from './research-analysis';
 
 const aiLabel: Record<ResearchAIStatus, string> = {
   pending: '等待AI归纳',
@@ -56,8 +57,10 @@ export function ResearchFeed({
   const [historyId, setHistoryId] = useState('');
   const [historical, setHistorical] = useState<ResearchRun | null>(null);
   const [showAll, setShowAll] = useState(false);
+  const [ranking, setRanking] = useState('signal');
   const epoch = useRef(0);
   const lastRefresh = useRef(refresh);
+  const previousScope = useRef(`${date}|${threshold}|${followLatest}`);
   const params = new URLSearchParams({
     date,
     threshold: String(threshold),
@@ -68,6 +71,9 @@ export function ResearchFeed({
     let timer: ReturnType<typeof setTimeout>;
     epoch.current++;
     const force = lastRefresh.current !== refresh;
+    const scope = `${date}|${threshold}|${followLatest}`;
+    const scopeChanged = previousScope.current !== scope;
+    previousScope.current = scope;
     lastRefresh.current = refresh;
     const poll = async () => {
       try {
@@ -91,6 +97,10 @@ export function ResearchFeed({
       setShowAll(false);
       setError('');
       setActionBusy(false);
+      if (!scopeChanged && !force) {
+        void poll();
+        return;
+      }
       try {
         const next = await request<ResearchState>('/api/research', {
           method: 'POST',
@@ -186,7 +196,15 @@ export function ResearchFeed({
       ? candidate
       : null;
   const working = Boolean(state?.job || state?.queued);
-  const visibleCards = run ? (showAll ? run.cards : run.cards.slice(0, 6)) : [];
+  const orderedCards = [...(run?.cards || [])].sort((a, b) =>
+    ranking === 'risk'
+      ? (b.assessment?.score ?? -1) - (a.assessment?.score ?? -1)
+      : ranking === 'opportunity'
+        ? (b.assessment?.opportunityScore ?? -1) -
+          (a.assessment?.opportunityScore ?? -1)
+        : 0,
+  );
+  const visibleCards = showAll ? orderedCards : orderedCards.slice(0, 6);
   return (
     <section className="research-feed panel" aria-label="自动市场研究">
       <div className="panel-heading research-heading">
@@ -224,6 +242,11 @@ export function ResearchFeed({
             <Download size={14} />
             导出研究
           </Button>
+          {state && !state.active && (
+            <Button disabled={actionBusy} onClick={() => void action('resume')}>
+              监控当前范围
+            </Button>
+          )}
         </div>
       </div>
       <div className="research-status" role="status" aria-live="polite">
@@ -231,17 +254,19 @@ export function ResearchFeed({
         <strong>
           {state?.job?.phase === 'scanning'
             ? '正在扫描行情'
-            : state?.job?.phase === 'summarizing'
-              ? '规则卡片已生成，AI正在归纳'
-              : state?.queued
-                ? '等待当前任务结束后扫描'
-                : !state
-                  ? '正在连接研究服务'
-                  : !state.active
-                    ? '当前显示历史范围'
-                    : state.config.enabled
-                      ? '自动扫描已开启'
-                      : '自动扫描已暂停'}
+            : state?.job?.phase === 'enriching'
+              ? '卡片已生成，正在计算历史概率'
+              : state?.job?.phase === 'summarizing'
+                ? '规则卡片已生成，AI正在归纳'
+                : state?.queued
+                  ? '等待当前任务结束后扫描'
+                  : !state
+                    ? '正在连接研究服务'
+                    : !state.active
+                      ? '当前显示历史范围'
+                      : state.config.enabled
+                        ? '自动扫描已开启'
+                        : '自动扫描已暂停'}
         </strong>
         <span>
           截止 {date} · 量能阈值 {threshold} 倍
@@ -376,6 +401,15 @@ export function ResearchFeed({
           </div>
           <div className="research-section-title research-cards-title">
             <h3>研究卡片</h3>
+            <select
+              aria-label="研究卡片排序"
+              value={ranking}
+              onChange={(e) => setRanking(e.target.value)}
+            >
+              <option value="signal">信号优先</option>
+              <option value="opportunity">多头机会分</option>
+              <option value="risk">风险从高到低</option>
+            </select>
             <span className="muted">
               联合信号 → 区间跌破 → 放量突破 → 其他状态
             </span>
@@ -442,6 +476,12 @@ export function ResearchFeed({
                     ))}
                   </ul>
                 </details>
+                <ResearchAnalysis
+                  key={`${run.id}-${card.id}`}
+                  card={card}
+                  date={date}
+                  threshold={threshold}
+                />
                 {card.missing.length > 0 && (
                   <details className="research-data-notes">
                     <summary>数据检查 · {card.missing.length}项</summary>
@@ -482,6 +522,61 @@ export function ResearchFeed({
               </p>
             )}
           </details>
+          <details className="research-changes" open>
+            <summary>预警变化 · {run.alerts?.length || 0}项</summary>
+            {(run.alerts || []).map((a, i) => (
+              <p key={`${a.id}-${i}`}>
+                <strong>{a.name}</strong>：{a.previous} → {a.state} · {a.reason}
+              </p>
+            ))}
+            {!run.alerts?.length && <p>本轮没有预警等级或信号变化。</p>}
+          </details>
+          <details className="research-changes">
+            <summary>
+              事件监控 · {run.context?.events.length || 0}条 · 新增
+              {run.context?.newEventIds?.length || 0}条
+            </summary>
+            {run.context?.coverage && (
+              <p>
+                {run.context.coverage.startDate} 至{' '}
+                {run.context.coverage.endDate}，读取{run.context.coverage.pages}
+                页。
+                {run.context.coverage.truncated
+                  ? '已到分页上限或重复页，覆盖尚不完整。'
+                  : ''}
+              </p>
+            )}
+            {run.context?.errors.map((e, i) => (
+              <p key={i}>{e.message}</p>
+            ))}
+            {run.context?.events.map((e) => (
+              <p key={e.id}>
+                <strong>{e.category}</strong> · {e.time} · {e.source}
+                <br />
+                {e.content}
+                <br />
+                关联：
+                {e.links
+                  .map((l) => run.facts.find((f) => f.id === l.id)?.name)
+                  .join('、') || '未匹配观察池'}
+              </p>
+            ))}
+          </details>
+          <details className="research-changes">
+            <summary>信号后续表现 · {run.tracking?.length || 0}条</summary>
+            {run.tracking?.map((t) => (
+              <p key={`${t.id}-${t.startDate}`}>
+                {t.name} · 触发{t.startDate} · 起始风险{t.riskAtStart || '待补'}
+                ：
+                {t.outcome
+                  ? `${t.outcome.status}，${t.outcome.endDate || ''}，5日收益${t.outcome.returnPercent ?? '缺失'}%`
+                  : '等待5条后续日线'}
+              </p>
+            ))}
+          </details>
+          {run.enrichmentError && (
+            <p className="error-box">历史统计未完成：{run.enrichmentError}</p>
+          )}
         </>
       )}
     </section>

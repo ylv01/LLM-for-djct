@@ -6,7 +6,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { analyze, normalizeBars } from '../lib/market-engine.mjs';
 import { buildResearch, researchMarkdown } from '../lib/research-engine.mjs';
 import { createResearchService } from '../server/research.mjs';
-import { summarizeResearch } from '../server/research-model.mjs';
+import {
+  summarizeResearch,
+  validateResearchSelection,
+} from '../server/research-model.mjs';
 
 const scope = { date: '2026-07-23', threshold: 1.5 };
 const options = (p) => ({
@@ -256,7 +259,7 @@ test('a new cutoff with identical bars remains visible in its own research histo
 
 test('LLM request uses compatible grammar and validates duplicate or cross-date references', async (t) => {
   const run = { ...scope, ...buildResearch(fixture()), errors: [] };
-  let ids = ['M', 'M'];
+  let ids = ['joint:M', 'joint:M'];
   t.mock.method(globalThis, 'fetch', async (_url, init) => {
     const payload = JSON.parse(init.body);
     assert.ok(!JSON.stringify(payload.response_format).includes('uniqueItems'));
@@ -266,10 +269,7 @@ test('LLM request uses compatible grammar and validates duplicate or cross-date 
           finish_reason: 'stop',
           message: {
             content: JSON.stringify({
-              summary: '市场归纳',
-              observations: [
-                { title: '联合信号', text: '量价持仓变化', evidence_ids: ids },
-              ],
+              observation_ids: ids,
             }),
           },
         },
@@ -280,16 +280,19 @@ test('LLM request uses compatible grammar and validates duplicate or cross-date 
     summarizeResearch(run, new AbortController().signal),
     /无效依据/,
   );
-  ids = ['M'];
+  ids = ['joint:M'];
   assert.equal(
     (await summarizeResearch(run, new AbortController().signal)).observations
       .length,
     1,
   );
   run.facts.push({ ...run.facts[0], id: 'C', date: '2026-07-22' });
-  ids = ['M', 'C'];
-  await assert.rejects(
-    summarizeResearch(run, new AbortController().signal),
+  assert.throws(
+    () =>
+      validateResearchSelection(
+        { observations: [{ kind: 'joint', evidence_ids: ['M', 'C'] }] },
+        run,
+      ),
     /不同日期/,
   );
 });

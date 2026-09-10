@@ -1,4 +1,10 @@
 import { createHash } from 'node:crypto';
+import {
+  assessRisk,
+  scenarioPaths,
+  alertStates,
+  trackOutcomes,
+} from './research-analytics.mjs';
 
 const number = (value, digits = 2) =>
   Number.isFinite(value) ? Number(value.toFixed(digits)) : null;
@@ -75,17 +81,27 @@ export function researchFacts(snapshot) {
       risks,
       followUp,
       missing,
+      assessment: assessRisk(asset),
       // Raw metrics participate in the fingerprint so rounding never hides a change.
       fingerprint: createHash('sha256').update(JSON.stringify(m)).digest('hex'),
     };
   });
 }
 
-export function researchFingerprint(facts, errors, threshold) {
+export function researchFingerprint(facts, errors, threshold, context = null) {
   return createHash('sha256')
     .update(
       JSON.stringify({
+        analysisVersion: 'research-v2.1',
         threshold,
+        context: context
+          ? {
+              events: context.events,
+              funds: context.funds,
+              coverage: context.coverage,
+              errors: context.errors,
+            }
+          : null,
         facts: [...facts].sort((a, b) => a.id.localeCompare(b.id)),
         errors: [...errors].sort((a, b) => a.id.localeCompare(b.id)),
       }),
@@ -95,37 +111,50 @@ export function researchFingerprint(facts, errors, threshold) {
 
 export function buildResearch(snapshot, previous) {
   const facts = researchFacts(snapshot);
-  const prior = new Map((previous?.facts || []).map((f) => [f.id, f]));
+  const prior = new Map(
+    (previous?.rememberedFacts || previous?.facts || []).map((f) => [f.id, f]),
+  );
   const changes = [];
   const cards = facts
     .map((fact) => {
       const old = prior.get(fact.id);
+      const oldSignals = [
+        ...new Set([...(old?.signals || []), ...(old?.pendingSignals || [])]),
+      ];
       const comparable = old && old.date <= fact.date;
+      const recovered =
+        comparable && previous?.errors?.some((e) => e.id === fact.id);
       const added = comparable
         ? fact.signals.filter((s) => !old.signals.includes(s))
         : [];
       const removed = comparable
-        ? old.signals.filter(
+        ? oldSignals.filter(
             (s) =>
               !fact.signals.includes(s) && !fact.unavailableSignals.includes(s),
           )
         : [];
       const unassessed = comparable
-        ? old.signals.filter(
+        ? oldSignals.filter(
             (s) =>
               !fact.signals.includes(s) && fact.unavailableSignals.includes(s),
           )
         : [];
       const trendChanged = comparable && old.trend !== fact.trend;
+      fact.pendingSignals = unassessed;
       let changeLabel = comparable ? '状态延续' : '首次记录';
       if (unassessed.length) changeLabel = '待补数据';
       else if (trendChanged || added.length || removed.length)
         changeLabel = '状态变化';
       else if (comparable && old.fingerprint !== fact.fingerprint)
         changeLabel = '指标更新';
+      if (recovered) changeLabel = '数据恢复';
       if (
         comparable &&
-        (trendChanged || added.length || removed.length || unassessed.length)
+        (recovered ||
+          trendChanged ||
+          added.length ||
+          removed.length ||
+          unassessed.length)
       ) {
         changes.push({
           id: fact.id,
@@ -137,6 +166,7 @@ export function buildResearch(snapshot, previous) {
           added,
           removed,
           unassessed,
+          availability: recovered ? '数据恢复' : null,
         });
       }
       const joint = fact.signals.includes('趋势增强且放量增仓');
@@ -165,6 +195,13 @@ export function buildResearch(snapshot, previous) {
         removed,
         unassessed,
         previousTrend: comparable ? old.trend : null,
+        scenarios:
+          snapshot.assets.find((a) => a.id === fact.id).bars.length >= 21
+            ? scenarioPaths(
+                snapshot.assets.find((a) => a.id === fact.id),
+                snapshot.threshold,
+              )
+            : [],
         evidence: [
           `数据日期 ${fact.date}，收盘 ${show(fact.close)}${fact.unit}，单日涨跌 ${show(fact.change, '%')}`,
           `均线状态：${fact.trend}；趋势增强条件${fact.trendStrengthening ? '已达到' : '未达到'}`,
@@ -182,7 +219,10 @@ export function buildResearch(snapshot, previous) {
         a.id.localeCompare(b.id),
     );
   for (const old of prior.values()) {
-    if (!facts.some((f) => f.id === old.id))
+    if (
+      !facts.some((f) => f.id === old.id) &&
+      !previous?.errors?.some((e) => e.id === old.id)
+    )
       changes.push({
         id: old.id,
         name: old.name,
@@ -221,8 +261,42 @@ export function buildResearch(snapshot, previous) {
   }
   const jointCount = cards.filter((c) => c.priority === 5).length;
   const signalCount = facts.filter((f) => f.signals.length).length;
+  const remembered = new Map(prior);
+  for (const fact of facts) remembered.set(fact.id, fact);
+  const alerts = alertStates(
+    cards,
+    previous?.alertLedger,
+    snapshot.errors,
+    snapshot.date,
+  );
+  const context = snapshot.context || {
+    events: [],
+    funds: {},
+    coverage: null,
+    errors: [],
+  };
+  const previousEvents = new Set(
+    previous?.context?.events?.map((e) => e.id) || [],
+  );
+  context.newEventIds = context.events
+    .filter((e) => !previousEvents.has(e.id))
+    .map((e) => e.id);
+  for (const fact of facts) {
+    fact.events = context.events.filter((e) =>
+      e.links.some((link) => link.id === fact.id),
+    );
+    fact.funds = context.funds[fact.id] || null;
+    const card = cards.find((c) => c.id === fact.id);
+    card.events = fact.events;
+    card.funds = fact.funds;
+  }
   return {
     facts,
+    rememberedFacts: [...remembered.values()],
+    alertLedger: alerts.ledger,
+    alerts: alerts.events,
+    tracking: trackOutcomes(snapshot, cards, previous?.tracking),
+    context,
     cards,
     changes,
     groups: [...groups.values()],
@@ -230,6 +304,7 @@ export function buildResearch(snapshot, previous) {
       facts,
       snapshot.errors,
       snapshot.threshold,
+      context,
     ),
     summary: `本次取得${facts.length}个标的，${signalCount}个触发观察规则，${jointCount}个满足趋势增强且放量增仓。${previous ? `相比上次记录，${changes.length}个标的状态或可用性发生变化。` : '已建立首轮研究记录。'}`,
   };
@@ -284,6 +359,34 @@ export function researchMarkdown(run) {
       ...c.risks.map((e) => `- 风险观察：${e}`),
       ...c.followUp.map((e) => `- 后续跟踪：${e}`),
       ...c.missing.map((e) => `- 数据检查：${e}`),
+      ...(c.assessment
+        ? [
+            `- 风险：${c.assessment.level}（${c.assessment.score ?? '待补'}分）；机会分 ${c.assessment.opportunityScore ?? '待补'}`,
+            ...c.assessment.factors.map(
+              (f) =>
+                `- 风险因子 ${f.name}：${f.value ?? '缺失'}，贡献 ${f.points ?? '缺失'}分`,
+            ),
+          ]
+        : []),
+      ...(c.probability
+        ? [
+            `- 持续概率：${c.probability.estimate ?? '待验证'}%；期末正收益：${c.probability.positiveEstimate ?? '待验证'}%；事件 ${c.probability.event || '待定'}；样本 ${c.probability.count}。${c.probability.note}`,
+            `- 概率验证：${JSON.stringify(c.probability.validation || null)}`,
+          ]
+        : []),
+      ...(c.funds
+        ? [
+            `- 资金：${c.funds.date || ''} ${c.funds.direction || c.funds.status}；净流入占比 ${c.funds.mainRatio ?? '缺失'}%`,
+          ]
+        : []),
+      ...(c.events || []).map(
+        (e) =>
+          `- 关联事件：${e.time} ${e.category} ${e.content}（${e.source}）`,
+      ),
+      ...(c.scenarios || []).map(
+        (s) =>
+          `- 假设路径 ${s.name}：${s.path.map((p) => `T+${p.step} 收盘${p.close} MA5=${p.ma5} MA20=${p.ma20} ${p.trend} 风险${p.risk.level}`).join('；')}；不配置情景概率`,
+      ),
       `- 接口：${c.endpoint}`,
     ]),
     '',
@@ -300,6 +403,27 @@ export function researchMarkdown(run) {
             : '首轮记录，尚无可比研究记录。',
         ]),
     ...run.errors.map((e) => `- 数据不可用：${e.name}，${e.message}`),
+    '',
+    '## 预警变化',
+    '',
+    ...(run.alerts || []).map(
+      (e) => `- ${e.name}：${e.previous} → ${e.state}，${e.reason}`,
+    ),
+    '',
+    '## 信号后续表现',
+    '',
+    ...(run.tracking || []).map(
+      (t) =>
+        `- ${t.name} ${t.startDate}：${t.outcome ? JSON.stringify(t.outcome) : '等待5条后续日线'}；起始风险${t.riskAtStart || '未计算'}`,
+    ),
+    '',
+    '## 事件覆盖',
+    '',
+    ...(run.context?.coverage
+      ? [
+          `${run.context.coverage.startDate}至${run.context.coverage.endDate}，${run.context.coverage.pages}页，${run.context.coverage.count}条；${run.context.coverage.truncated ? '达到分页上限或遇到重复页，覆盖未完整' : '已读取返回页'}。`,
+        ]
+      : []),
     '',
     '卡片按联合信号、跌破区间、放量突破、其他信号、常规状态排列。风险观察沿用计算指标；均线和区间边界随新日线滚动更新。',
   ].join('\n');
