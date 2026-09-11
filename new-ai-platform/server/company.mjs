@@ -232,21 +232,65 @@ export async function companyExtras(asset, cutoff) {
   }
   return out;
 }
-export async function companyNews(cutoff, keyword = '') {
+export async function companyNews(cutoff, keyword = '', get = companyGet) {
   const d = new Date(cutoff + 'T00:00:00Z');
   d.setUTCDate(d.getUTCDate() - 3);
   const startDate = d.toISOString().slice(0, 10);
-  const r = await companyGet('/djData/news/getNewsByStockOrPlateKeyWord', {
-    startDate,
-    endDate: cutoff,
-    stockKeyWord: keyword,
-    pageNum: 1,
-    pageSize: 40,
-  });
+  const endpoint = '/djData/news/getNewsByStockOrPlateKeyWord';
+  const records = [];
+  const pageSize = 1000;
+  let items = [];
+  for (let offset = 0; offset < 4 && items.length < 40; offset++) {
+    const day = new Date(cutoff + 'T00:00:00Z');
+    day.setUTCDate(day.getUTCDate() - offset);
+    const dayStart = day.toISOString().slice(0, 10);
+    day.setUTCDate(day.getUTCDate() + 1);
+    const dayEnd = day.toISOString().slice(0, 10);
+    const seenPages = new Set();
+    // The provider's date-only end is midnight. Read through the next day,
+    // then retain only this Shanghai calendar day. Page order is not guaranteed.
+    for (let pageNum = 1; ; pageNum++) {
+      if (pageNum > 50)
+        throw Error('当天资讯较多，尚未读完，请缩小查询范围后重试');
+      const r = await get(endpoint, {
+        startDate: dayStart,
+        endDate: dayEnd,
+        stockKeyWord: keyword,
+        pageNum,
+        pageSize,
+      });
+      if (!Array.isArray(r.data)) throw Error('资讯响应不是记录数组');
+      const pageKey = JSON.stringify(r.data);
+      if (r.data.length && seenPages.has(pageKey))
+        throw Error('资讯分页重复，暂时无法确定最新资讯，请稍后重试');
+      seenPages.add(pageKey);
+      records.push(...r.data.filter((n) => dateKey(n.ctime) === dayStart));
+      if (r.data.length < pageSize) break;
+    }
+    const time = (n) =>
+      /^\d{13}$/.test(String(n.ctime).trim())
+        ? Number(n.ctime)
+        : new Date(n.ctime).getTime();
+    // Sort before deduplication so a repeated story retains its latest record.
+    records.sort((a, b) => time(b) - time(a));
+    items = normalizeNews(records, startDate, cutoff).slice(0, 40);
+  }
+  const actualRange = items.length
+    ? { startDate: items.at(-1).date, endDate: items[0].date }
+    : null;
+  const actualDates = actualRange
+    ? actualRange.startDate === actualRange.endDate
+      ? actualRange.startDate
+      : `${actualRange.startDate} 至 ${actualRange.endDate}`
+    : '';
   return {
-    items: normalizeNews(r.data, startDate, cutoff),
-    endpoint: r.endpoint,
-    scope: '最多读取第一页40条，按内容去重；不表示完整资讯覆盖。',
+    items,
+    endpoint,
+    queryRange: { startDate, endDate: cutoff },
+    actualRange,
+    scope: actualRange
+      ? `实际资讯日期：${actualDates} · ${items.length}条 · 最新优先`
+      : `查询日期：${startDate} 至 ${cutoff} · 暂无资讯`,
   };
 }
 

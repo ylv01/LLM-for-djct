@@ -84,6 +84,8 @@ export type Detail = {
   extras: Record<string, Extra>;
 };
 export type News = {
+  queryRange: { startDate: string; endDate: string };
+  actualRange: { startDate: string; endDate: string } | null;
   items: {
     content: string;
     time: string;
