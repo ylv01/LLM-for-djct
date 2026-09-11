@@ -473,7 +473,6 @@ export default function Home() {
       kind: string;
       note: string;
     } | null>(null),
-    [question, setQuestion] = useState('解释当前信号及数据不足的部分'),
     [asking, setAsking] = useState(false);
   const [priceShift, setPriceShift] = useState(0),
     [volumeFactor, setVolumeFactor] = useState(1);
@@ -693,7 +692,6 @@ export default function Home() {
             date,
             threshold,
             id: selected,
-            question,
           }),
         },
       );
@@ -1264,17 +1262,11 @@ export default function Home() {
                     <div className="two-col">
                       <Panel
                         title="AI 分析解释"
-                        subtitle="仅依据当前标的的计算结果，支持限定范围追问"
+                        subtitle="解释当前信号及数据不足的部分"
                         action={<span className="subtle-tag">qwen35:9b</span>}
                       >
                         <div className="panel-body">
                           <div className="ask-row">
-                            <Input
-                              aria-label="分析追问"
-                              value={question}
-                              onChange={(e) => setQuestion(e.target.value)}
-                              maxLength={800}
-                            />
                             <Button disabled={asking} onClick={ask}>
                               <Sparkles size={15} />
                               {asking ? '分析中…' : '解释结果'}
@@ -1294,7 +1286,7 @@ export default function Home() {
                             </>
                           ) : (
                             <p className="muted section-gap">
-                              可询问触发条件、当前状态与数据缺口。数值以规则依据为准，模型不会执行交易。
+                              点击“解释结果”，查看当前标的的信号依据及数据不足的部分。
                             </p>
                           )}
                         </div>

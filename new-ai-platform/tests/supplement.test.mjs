@@ -57,7 +57,10 @@ test('mismatch, different date, missing OHLC or request failure cannot silently 
   for (const field of ['close', 'volume']) {
     const data = incoming();
     data.CU0[0][field] += 1;
-    assert.equal(supplementFutures(asset(), data).bars[0].openInterest, null);
+    const result = supplementFutures(asset(), data);
+    assert.equal(result.bars[0].openInterest, null);
+    assert.ok(result.supplementation.conflicts > 0);
+    assert.ok(!result.notes.some((note) => /量价核对不一致|补充数据/.test(note)));
   }
   const data = incoming();
   data.CU0[0].date = '2026-07-21';

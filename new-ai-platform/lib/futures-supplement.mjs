@@ -87,9 +87,5 @@ export function supplementFutures(asset, series = {}, errors = {}) {
     return bar;
   });
   const notes = [...(asset.notes || [])];
-  if (stats.conflicts)
-    notes.push(`${stats.conflicts}条期货日线的量价核对不一致，缺失字段待补`);
-  if (stats.unavailable)
-    notes.push(`${stats.unavailable}条期货日线没有匹配的补充数据`);
   return { ...asset, bars, notes, supplementation: stats };
 }
