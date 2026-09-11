@@ -1,15 +1,17 @@
 # LLM-for-djct
 
-现有问答系统之外的新AI平台本地Demo，覆盖多市场行情分析、规则监测、历史回放、受限AI证据解读和报告导出。
+现有问答系统之外的新AI平台本地Demo，覆盖多市场行情分析、自动研究结果流、风险分级、历史条件概率、事件资金关联、预警跟踪、多步推演和报告导出。
 
 项目代码位于 [new-ai-platform](new-ai-platform)，详细功能与验证范围见其[使用说明](new-ai-platform/README.md)。
+
+后续需求解释、公司LLM的历史测试及实施调整原则见[后续实现约定与本机核验](new-ai-platform/docs/后续实现约定与本机核验.md)。此前五步路线继续作为实施起点，公司需求可结合实际条件调整。当前新增功能见[自动研究结果流](new-ai-platform/docs/自动研究结果流.md)。
 
 ## 本地运行
 
 需要 Node.js 22.13以上版本及访问公司数据接口、本地LLM的网络。
 
 ```powershell
-git clone https://github.com/ylv01/LLM-for-djct.git
+git clone --branch feature/automatic-market-research https://github.com/ylv01/LLM-for-djct.git
 cd LLM-for-djct/new-ai-platform
 npm ci
 python -m pip install -r requirements-akshare.txt
@@ -33,3 +35,5 @@ npm run demo
 系统环境变量优先于本地文件，适合将来在服务器或CI中注入配置。共享LLM key按本项目约定提交；个人数据令牌不进入版本库。
 
 原始接口压缩包、参考Word文档、数据缓存、运行日志与生成报告保留在本地，不随代码提交。
+
+当前功能方案见 [平台补充方案](new-ai-platform/docs/平台补充方案.md)，真实闭环验证见 [研究闭环验证记录](new-ai-platform/docs/研究闭环验证记录.md)。

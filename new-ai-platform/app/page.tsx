@@ -71,8 +71,10 @@ import {
   DEFAULT_DATE,
   scenario,
   sourceLabel,
+  dateKey,
 } from '@/lib/market-engine.mjs';
 import type { Asset, Snapshot, Detail, News, Monitor } from '@/lib/types';
+import { ResearchFeed } from '@/components/research-feed';
 
 const nav = [
   { name: '市场总览', en: 'MARKET OVERVIEW', icon: ChartNoAxesCombined },
@@ -471,7 +473,6 @@ export default function Home() {
       kind: string;
       note: string;
     } | null>(null),
-    [question, setQuestion] = useState('解释当前信号及数据不足的部分'),
     [asking, setAsking] = useState(false);
   const [priceShift, setPriceShift] = useState(0),
     [volumeFactor, setVolumeFactor] = useState(1);
@@ -485,6 +486,33 @@ export default function Home() {
     [monitorBusy, setMonitorBusy] = useState(false),
     [followLatest, setFollowLatest] = useState(false);
   const [notice, setNotice] = useState('');
+  const [researchFollowToday, setResearchFollowToday] = useState(false);
+  const [researchReady, setResearchReady] = useState(false);
+  const [researchInitError, setResearchInitError] = useState('');
+  const [researchInitAttempt, setResearchInitAttempt] = useState(0);
+  useEffect(() => {
+    const abort = new AbortController();
+    void api<{
+      config: {
+        effectiveDate: string;
+        threshold: number;
+        followLatest: boolean;
+      };
+    }>('/api/research', { signal: abort.signal })
+      .then(({ config }) => {
+        if (abort.signal.aborted) return;
+        setDate(config.effectiveDate);
+        setDateInput(config.effectiveDate);
+        setThreshold(config.threshold);
+        setResearchFollowToday(config.followLatest);
+        setResearchReady(true);
+        setResearchInitError('');
+      })
+      .catch((e) => {
+        if (!abort.signal.aborted) setResearchInitError(e.message);
+      });
+    return () => abort.abort();
+  }, [researchInitAttempt]);
   const requestEpoch = useRef(0);
   const lastRefresh = useRef(0);
   const params = useMemo(
@@ -496,6 +524,19 @@ export default function Home() {
       }).toString(),
     [source, date, threshold],
   );
+  useEffect(() => {
+    if (!researchFollowToday) return;
+    const follow = () => {
+      const today = dateKey(Date.now());
+      if (today) {
+        setDate(today);
+        setDateInput(today);
+      }
+    };
+    follow();
+    const timer = setInterval(follow, 60000);
+    return () => clearInterval(timer);
+  }, [researchFollowToday]);
   useEffect(() => {
     const abort = new AbortController();
     requestEpoch.current++;
@@ -651,7 +692,6 @@ export default function Home() {
             date,
             threshold,
             id: selected,
-            question,
           }),
         },
       );
@@ -792,6 +832,7 @@ export default function Home() {
       setNotice('请选择2020年至今天之间的日期');
       return;
     }
+    setResearchFollowToday(false);
     setDate(dateInput);
   };
   const scenarioResult = active
@@ -846,7 +887,7 @@ export default function Home() {
         <SidebarFooter>
           <div className="sidebar-note">
             <CircleDot size={14} /> 本地独立运行
-            <span>qwen35:9b · 分析解释</span>
+            <span>qwen35:9b · 自动研究</span>
           </div>
         </SidebarFooter>
       </Sidebar>
@@ -860,7 +901,8 @@ export default function Home() {
           </div>
           <span className="status-pill">
             <span className="live-dot" />
-            {sourceLabel(source)} · 历史回放
+            {sourceLabel(source)} ·{' '}
+            {researchFollowToday ? '跟随今日' : '历史回放'}
           </span>
         </header>
         <main className="workspace">
@@ -881,9 +923,31 @@ export default function Home() {
               </p>
             </div>
             <div className="toolbar">
+              <label
+                className="research-follow-toggle"
+                htmlFor="research-follow-today"
+              >
+                <Switch
+                  id="research-follow-today"
+                  aria-label="研究跟随今日日期"
+                  checked={researchFollowToday}
+                  onCheckedChange={(checked) => {
+                    if (checked) {
+                      const today = dateKey(Date.now());
+                      if (today) {
+                        setDate(today);
+                        setDateInput(today);
+                      }
+                    }
+                    setResearchFollowToday(checked);
+                  }}
+                />
+                跟随今日
+              </label>
               <Input
                 aria-label="回放截止日期"
                 type="date"
+                disabled={researchFollowToday}
                 value={dateInput}
                 min="2020-01-01"
                 onChange={(e) => setDateInput(e.target.value)}
@@ -914,6 +978,27 @@ export default function Home() {
             </span>
           </div>
           {notice && <output className="notice">{notice}</output>}
+          <div hidden={page !== 0 && page !== 4}>
+            <>
+              {researchInitError && (
+                <div className="error-box">
+                  研究配置读取失败：{researchInitError}{' '}
+                  <Button onClick={() => setResearchInitAttempt((n) => n + 1)}>
+                    重试读取
+                  </Button>
+                </div>
+              )}
+              {researchReady && (
+                <ResearchFeed
+                  date={date}
+                  threshold={threshold}
+                  refresh={refresh}
+                  followLatest={researchFollowToday}
+                  onSelect={selectAsset}
+                />
+              )}
+            </>
+          </div>
           {error && (
             <div className="error-box" role="alert">
               {error}。请检查接口连接或调整日期后重试。
@@ -967,45 +1052,6 @@ export default function Home() {
                         )}
                         note="存在缺失或连续合约切换的标的"
                       />
-                    </div>
-                    <div className="overview-insight">
-                      <div>
-                        <Activity size={20} />
-                        <strong>量价持仓联合发现</strong>
-                      </div>
-                      <p>
-                        {assets
-                          .filter((a) =>
-                            a.metrics.signals.includes('趋势增强且放量增仓'),
-                          )
-                          .map(
-                            (a) =>
-                              `${a.name}：量能${fmt(a.metrics.volumeRatio)}倍，持仓增长${fmt(a.metrics.oiChange)}%`,
-                          )
-                          .join('；') ||
-                          '当前观察池尚未同时满足趋势增强、成交放量与持仓增长条件。'}
-                      </p>
-                    </div>
-                    <div className="overview-insight">
-                      <div>
-                        <Radar size={20} />
-                        <strong>优先关注</strong>
-                      </div>
-                      <p>
-                        {assets
-                          .filter((a) => a.metrics.signals.length)
-                          .slice(0, 3)
-                          .map(
-                            (a) =>
-                              `${a.name} · ${a.metrics.signals.join(' / ')}`,
-                          )
-                          .join('　　') ||
-                          '观察池内当前没有触发异常规则的标的。'}
-                      </p>
-                      <Button variant="ghost" onClick={() => setPage(2)}>
-                        查看信号
-                        <ArrowRight size={15} />
-                      </Button>
                     </div>
                     <Panel
                       title="市场观察列表"
@@ -1216,17 +1262,11 @@ export default function Home() {
                     <div className="two-col">
                       <Panel
                         title="AI 分析解释"
-                        subtitle="仅依据当前标的的计算结果，支持限定范围追问"
+                        subtitle="解释当前信号及数据不足的部分"
                         action={<span className="subtle-tag">qwen35:9b</span>}
                       >
                         <div className="panel-body">
                           <div className="ask-row">
-                            <Input
-                              aria-label="分析追问"
-                              value={question}
-                              onChange={(e) => setQuestion(e.target.value)}
-                              maxLength={800}
-                            />
                             <Button disabled={asking} onClick={ask}>
                               <Sparkles size={15} />
                               {asking ? '分析中…' : '解释结果'}
@@ -1246,7 +1286,7 @@ export default function Home() {
                             </>
                           ) : (
                             <p className="muted section-gap">
-                              可询问触发条件、当前状态与数据缺口。数值以规则依据为准，模型不会执行交易。
+                              点击“解释结果”，查看当前标的的信号依据及数据不足的部分。
                             </p>
                           )}
                         </div>
@@ -1610,7 +1650,7 @@ export default function Home() {
                       <div>
                         <strong>{date} 市场观察报告</strong>
                         <p className="muted">
-                          固定模板从当前观察池生成，数值与规则可复算。
+                          自动研究及其导出位于上方；下方为当前观察池的数值附表。
                         </p>
                       </div>
                       <div className="toolbar">
@@ -1712,7 +1752,7 @@ export default function Home() {
           )}
           <footer className="app-footer">
             <span>新AI平台 · 本地功能验证</span>
-            <span>数据计算 → 规则识别 → 证据解释</span>
+            <span>自动扫描 → 规则发现 → AI归纳 → 持续跟踪</span>
           </footer>
         </main>
       </SidebarInset>

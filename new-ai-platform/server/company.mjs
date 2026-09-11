@@ -91,9 +91,9 @@ export async function companyGet(path, params = {}, retry = true, attempt = 0) {
   );
   return result;
 }
-export function seriesSpec(asset, cutoff) {
+export function seriesSpec(asset, cutoff, historyDays = 180) {
   const d = new Date(cutoff + 'T00:00:00Z');
-  d.setUTCDate(d.getUTCDate() - 180);
+  d.setUTCDate(d.getUTCDate() - historyDays);
   const common = { startDate: d.toISOString().slice(0, 10), endDate: cutoff };
   switch (asset.market) {
     case 'A股':
@@ -138,13 +138,17 @@ export function seriesSpec(asset, cutoff) {
       throw Error('未支持的市场');
   }
 }
-export async function loadCompany(cutoff, watchlist = WATCHLIST) {
+export async function loadCompany(
+  cutoff,
+  watchlist = WATCHLIST,
+  historyDays = 180,
+) {
   const assets = [],
     errors = [];
   for (let i = 0; i < watchlist.length; i += 3) {
     await Promise.all(
       watchlist.slice(i, i + 3).map(async (asset) => {
-        const [path, params] = seriesSpec(asset, cutoff);
+        const [path, params] = seriesSpec(asset, cutoff, historyDays);
         try {
           const r = await companyGet(path, params);
           const normalized = normalizeBars(r.data, cutoff);

@@ -6,14 +6,15 @@ import {
   supplementFutures,
 } from '../lib/futures-supplement.mjs';
 
-export async function loadMarket(cutoff, force = false) {
-  const company = await loadCompany(cutoff);
+export async function loadMarket(cutoff, force = false, historyDays = 180) {
+  const company = await loadCompany(cutoff, WATCHLIST, historyDays);
   if (company.errors.length) {
     await new Promise((resolve) => setTimeout(resolve, 750));
     const failedIds = new Set(company.errors.map((e) => e.id));
     const retry = await loadCompany(
       cutoff,
       WATCHLIST.filter((a) => failedIds.has(a.id)),
+      historyDays,
     );
     company.assets.push(...retry.assets);
     company.assets.sort(
