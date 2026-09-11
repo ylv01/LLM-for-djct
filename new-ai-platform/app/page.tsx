@@ -1576,9 +1576,9 @@ export default function Home() {
                     <div className="news-intro">
                       <Clock size={19} />
                       <div>
-                        <strong>同期资讯时间线</strong>
+                        <strong>最新资讯时间线</strong>
                         <p>
-                          最多读取截止日前3日至截止日的40条资讯，按内容去重并展示股票、板块关联。
+                          从截止日向前逐日查找，展示最近4个自然日内最新的40条资讯，按时间倒序排列并去重。
                         </p>
                       </div>
                     </div>
@@ -1638,7 +1638,10 @@ export default function Home() {
                     </Panel>
                     <Panel title="资讯查询范围">
                       <div className="panel-body summary-text">
-                        当前读取第一页40条资讯，展示事件时间、来源、相关股票与板块。搜索框筛选已读取的内容。
+                        {news?.queryRange
+                          ? `查询日期：${news.queryRange.startDate} 至 ${news.queryRange.endDate}。${news.scope}。`
+                          : '从截止日向前逐日查询，优先展示最新的40条资讯。'}
+                        搜索框筛选当前已读取的资讯，保留来源及相关股票、板块。
                       </div>
                     </Panel>
                   </>
